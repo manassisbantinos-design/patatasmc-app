@@ -1,0 +1,217 @@
+package gr.patatasmc.app
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+/** Kid-friendly extras: backups, health warnings, crash explanations. No accounts, all local. */
+object BackupManager {
+    fun backupsDir(context: Context): File =
+        File(Paths.root(context), "backups").apply { mkdirs() }
+
+    val worldFolders = listOf("world", "world_nether", "world_the_end")
+
+    /**
+     * Zip the world folders into backups/<prefix>-YYYYMMDD-HHMMSS.zip
+     * (unique name, never overwrites an older backup). Returns the file.
+     */
+    fun backupWorld(
+        context: Context, prefix: String = "world", log: (String) -> Unit
+    ): File {
+        val serverDir = Paths.serverDir(context)
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        var dest = File(backupsDir(context), "$prefix-$stamp.zip")
+        var suffix = 2
+        while (dest.exists()) {
+            dest = File(backupsDir(context), "$prefix-$stamp-${suffix++}.zip")
+        }
+        // Back up the ACTUAL live world (resolved level-name), not
+        // only the default "world" folders: a custom level-name
+        // world used to be silently missing from backups.
+        val level = WorldStore.resolveLevelName(
+            serverDir, WorldStore.recordedLevelName(serverDir)) {}
+        // Only the live level's folders, stored normalised as
+        // world/ + world_nether/ + world_the_end/ so restore always
+        // lands in the stable folder whatever the level-name was.
+        val folders = listOf(
+            level to "world",
+            "${level}_nether" to "world_nether",
+            "${level}_the_end" to "world_the_end")
+        val liveWorld = File(serverDir, level)
+        if (!File(liveWorld, "level.dat").isFile)
+            throw IllegalStateException(
+                "No world to back up yet — start the server once first.")
+        // Write beside the final name and publish only a verified
+        // zip: a crash/storage-full mid-backup used to leave a
+        // corrupt .zip that the restore list happily offered.
+        val part = File(dest.parentFile, dest.name + ".part")
+        part.delete()
+        var entries = 0
+        try {
+            ZipOutputStream(part.outputStream().buffered()).use { zip ->
+                for ((name, entryRoot) in folders) {
+                    val folder = File(serverDir, name)
+                    if (!folder.isDirectory) continue
+                    val rootPath = folder.canonicalPath
+                    folder.walkTopDown().filter { it.isFile }.forEach { file ->
+                        // Never ship locks/secrets, and never follow a
+                        // symlink out of the world folder into a backup
+                        // the user may share to Drive.
+                        if (file.name == "session.lock" ||
+                            file.name == "key.pem") return@forEach
+                        if (!file.canonicalPath.startsWith(
+                                rootPath + File.separator)) return@forEach
+                        val entryName = entryRoot + "/" +
+                            file.relativeTo(folder).path
+                                .replace(File.separatorChar, '/')
+                        zip.putNextEntry(ZipEntry(entryName))
+                        file.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                        entries++
+                    }
+                }
+            }
+            if (entries == 0)
+                throw IllegalStateException("World folder is empty — nothing backed up.")
+            ZipFile(part).use { zip ->
+                if (zip.getEntry("world/level.dat") == null)
+                    throw IllegalStateException(
+                        "Backup verification failed (no world/level.dat).")
+            }
+            if (!part.renameTo(dest)) {
+                part.copyTo(dest, overwrite = false)
+                part.delete()
+            }
+        } catch (e: Exception) {
+            part.delete()
+            throw e
+        }
+        log("Backup saved: ${dest.name} (${dest.length() / (1024 * 1024)} MB)")
+        return dest
+    }
+
+    fun listBackups(context: Context): List<File> =
+        backupsDir(context).listFiles()
+            ?.filter { it.extension == "zip" }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+
+    /**
+     * Restore a backup zip. Goes through WorldImporter, so the zip is
+     * staged and level.dat-validated first and the current world is
+     * backed up (before-restore-…) before anything is replaced -- the
+     * old code deleted the live world, then unzipped over it.
+     * Server must be stopped.
+     */
+    fun restoreWorld(context: Context, zipFile: File, log: (String) -> Unit) {
+        val prepared = WorldImporter.prepareFromZipFile(context, zipFile, log)
+        try {
+            WorldImporter.install(context, prepared, "before-restore", log)
+        } catch (e: Exception) {
+            WorldImporter.discard(prepared)
+            throw e
+        }
+    }
+}
+
+object HealthCheck {
+    /** Simple-language warnings before starting. Empty list = all good. */
+    fun warnings(context: Context): List<String> {
+        val out = mutableListOf<String>()
+        val intent = context.registerReceiver(
+            null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        ) ?: return out
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val percent = if (level >= 0 && scale > 0) level * 100 / scale else -1
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        val tempC = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0
+        if (!charging) out += "Phone is not charging. Hosting drains battery fast — plug it in."
+        if (percent in 0..29) out += "Battery is low ($percent%). Charge before hosting."
+        if (tempC >= 40.0) out += "Phone is hot (${tempC.toInt()}°C). Let it cool, remove the case, or it will slow down."
+        return out
+    }
+}
+
+object CrashExplainer {
+    /** Turn scary console errors into one simple sentence for kids. */
+    fun explain(logLines: List<String>): String? {
+        val text = logLines.takeLast(120).joinToString("\n")
+        return when {
+            "OutOfMemoryError" in text || "Java heap space" in text ->
+                "The server ran out of RAM. Lower view-distance, remove heavy plugins, or raise the RAM slider a little."
+            "FAILED TO BIND TO PORT" in text || "Address already in use" in text ->
+                "Port 25565 is already used — another server is probably still running. Stop it and try again."
+            "UnsupportedClassVersionError" in text ->
+                "Wrong Java version for this Minecraft version. Pick the version again in the list so Java matches."
+            "You need to agree to the EULA" in text ->
+                "The Minecraft EULA was not accepted yet. Press Start and accept it."
+            "configurate" in text.lowercase() ||
+                "duplicate key" in text.lowercase() ||
+                "mapping values are not allowed" in text.lowercase() ->
+                "A YAML config file is broken. Press Start again: PatatasMC backs it up under backups/config-backups/ and generates a fresh default. World and player data are not touched."
+            "Could not load" in text && "plugins" in text ->
+                "A plugin failed to load. Remove the last plugin you added and start again."
+            "No space left on device" in text ->
+                "The phone storage is full. Delete old backups or apps and try again."
+            else -> null
+        }
+    }
+}
+
+object UpdateChecker {
+    /** Check Leaf + selected plugins for newer builds. Log-only, no auto-install. */
+    fun check(context: Context, config: ServerConfig, log: (String) -> Unit) {
+        try {
+            val build = LeafApi.latestBuild(config.mcVersion)
+            val marker = File(Paths.serverDir(context), ".leaf-build")
+            // Marker is mcVersion|fileName|size|sha256; comparing the
+            // whole marker to the file name always claimed an update.
+            val parts = if (marker.exists())
+                marker.readText().trim().split('|') else emptyList()
+            val current = when {
+                parts.size >= 4 -> parts[1]
+                parts.isNotEmpty() -> parts[0]
+                else -> "none"
+            }
+            if (current == build.fileName)
+                log("[PatatasMC] Leaf ${config.mcVersion} is up to date " +
+                    "(${build.fileName}); cached file kept, no download.")
+            else log("[PatatasMC] Leaf update available: $current -> " +
+                "${build.fileName}. Your cached build keeps being " +
+                "reused; nothing downloads until you change version.")
+        } catch (e: Exception) {
+            log("Update check failed (offline?): ${e.message}")
+        }
+        try {
+            val assets = GitHubApi.releaseAssets("Pumpkin-MC/Pumpkin")
+            val android = assets.firstOrNull { it.name == "pumpkin-aarch64-android" }
+            log(
+                if (android != null)
+                    "Pumpkin (Rust) latest Android ARM64 build is available " +
+                        "(${android.size / (1024 * 1024)} MB); it downloads on first Pumpkin start."
+                else "Pumpkin Android ARM64 build not found in latest release."
+            )
+        } catch (e: Exception) {
+            log("Pumpkin update check failed: ${e.message}")
+        }
+        for (slug in config.plugins) {
+            try {
+                val file = ModrinthApi.latestPlugin(slug, config.mcVersion)
+                log("Plugin $slug latest: ${file?.fileName ?: "no build for ${config.mcVersion}"}")
+            } catch (e: Exception) {
+                log("Plugin $slug update check failed: ${e.message}")
+            }
+        }
+    }
+}

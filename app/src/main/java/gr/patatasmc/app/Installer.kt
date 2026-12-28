@@ -1,0 +1,1092 @@
+package gr.patatasmc.app
+
+import android.content.Context
+import android.os.Build
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
+import java.io.File
+
+/**
+ * Downloads and prepares every runtime piece on first start, from official sources:
+ *  - Android OpenJDK (AngelAuraMC/Amethyst builds, GPLv2+CE) for Leaf
+ *  - Leaf server jar (dl.leafmc.one v3 API, sha256 verified)
+ *  - Geyser + Floodgate (download.geysermc.org v2)
+ *  - Pumpkin Android ARM64 binary (GitHub releases, sha256 verified)
+ *  - Playit agent Linux aarch64 (GitHub releases, sha256 verified, BSD-2-Clause)
+ * Nothing is bundled in the APK, so the APK stays small and no game binaries
+ * are redistributed.
+ */
+object Installer {
+
+    fun isArm64(): Boolean =
+        Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
+
+    /** Returns the java executable, downloading/extracting the JRE if needed. */
+    fun ensureJava(context: Context, javaVersion: Int, log: (String) -> Unit): File {
+        val dir = Paths.runtimeDir(context, javaVersion)
+        // Cache-first across APK updates: everything lives in filesDir,
+        // which Android keeps when the new APK is installed over the old
+        // one (same package + signing key). A valid cached JRE is used
+        // as-is -- no network, no re-download, no re-extract.
+        findJava(dir)?.let { existing ->
+            val home = javaHomeOf(existing)
+            val libjvm = findLibjvm(home)
+            val libjava = listOf("lib/libjava.so", "lib/aarch64/libjava.so")
+                .map { File(home, it) }.firstOrNull { it.isFile && it.length() > 0 }
+            if (libjvm != null && libjava != null && existing.length() > 0) {
+                // 0.1.5: tar extraction does not preserve modes, leaving
+                // bin/java non-executable ("Permission denied" phone test).
+                if (!existing.canExecute()) fixRuntimePermissions(dir)
+                log("[PatatasMC] Using cached Java $javaVersion (no download)")
+                return existing
+            }
+            log("[PatatasMC] Java runtime incomplete (missing " +
+                "libjvm/libjava), re-extracting from saved archive…")
+        }
+
+        // Saved JRE archive from the first download: re-extract it
+        // with NO network. The old flow called the GitHub API first,
+        // so an offline/API-failed re-entry failed (or looked like a
+        // re-download) even though the archive was already on disk.
+        cachedJavaArchive(context, dir, javaVersion)?.let { archive ->
+            log("[PatatasMC] Using cached Java $javaVersion archive " +
+                "${archive.name} (no download), extracting…")
+            extractTarXz(archive, dir)
+            findJava(dir)?.let { java ->
+                fixRuntimePermissions(dir)
+                log("[PatatasMC] Java $javaVersion ready from cache")
+                return java
+            }
+            log("[PatatasMC] Cached Java archive did not extract " +
+                "cleanly; downloading a fresh copy…")
+        }
+
+        log("[PatatasMC] Downloading Java $javaVersion for Android ARM64 (one time)…")
+        val assets = GitHubApi.releaseAssets(
+            "AngelAuraMC/angelauramc-openjdk-build", "download_jre$javaVersion"
+        )
+        val asset = assets.firstOrNull { it.name.contains("arm64") && it.name.endsWith(".tar.xz") }
+            ?: throw IllegalStateException("No Android ARM64 Java $javaVersion build found")
+        val archive = File(Paths.downloadsDir(context), asset.name)
+        Net.download(asset.url, archive, sha256 = asset.sha256, expectedSize = asset.size, onProgress = log)
+
+        log("[PatatasMC] Extracting Java…")
+        extractTarXz(archive, dir)
+        val java = findJava(dir)
+            ?: throw IllegalStateException("Java extraction finished but bin/java was not found")
+        fixRuntimePermissions(dir)
+        AtomicFiles.writeText(File(dir, ".patatasmc-java"), 
+            "$javaVersion|${asset.name}|${asset.size}|${asset.sha256 ?: ""}"
+        )
+        log("[PatatasMC] Java $javaVersion ready (saved; reused on later starts)")
+        return java
+    }
+
+    /** JRE archive already saved in downloads/, validated against
+     *  the marker when present (name + size + sha256). */
+    private fun cachedJavaArchive(
+        context: Context, dir: File, javaVersion: Int
+    ): File? {
+        val downloads = Paths.downloadsDir(context)
+        val marker = File(dir, ".patatasmc-java")
+        if (marker.isFile) {
+            val parts = marker.readText().trim().split('|')
+            if (parts.size >= 4 && parts[0] == javaVersion.toString()) {
+                val f = File(downloads, parts[1])
+                val size = parts[2].toLongOrNull() ?: -1
+                if (f.isFile && f.length() > 0 &&
+                    (size <= 0 || f.length() == size) &&
+                    (parts[3].isBlank() ||
+                        Net.hash(f, "SHA-256").equals(parts[3], true)))
+                    return f
+            }
+        }
+        // Legacy/no marker: any saved arm64 JRE archive for this
+        // version. Extraction is verified by findJava afterwards.
+        return downloads.listFiles()
+            ?.filter {
+                it.isFile && it.length() > 0 &&
+                    it.name.contains("arm64") &&
+                    it.name.endsWith(".tar.xz") &&
+                    (it.name.contains("jre$javaVersion") ||
+                        it.name.contains("java$javaVersion") ||
+                        it.name.contains("-$javaVersion"))
+            }
+            ?.maxByOrNull { it.lastModified() }
+    }
+
+    private fun findJava(dir: File): File? {
+        if (!dir.exists()) return null
+        // Fast paths first; walking the whole JRE on every start is slow.
+        for (rel in listOf("bin/java", "jre/bin/java")) {
+            val f = File(dir, rel)
+            if (f.isFile && f.length() > 0) return f
+        }
+        dir.listFiles()?.filter { it.isDirectory }?.forEach { child ->
+            val f = File(child, "bin/java")
+            if (f.isFile && f.length() > 0) return f
+        }
+        return dir.walkTopDown().firstOrNull {
+            it.isFile && it.name == "java" && it.parentFile?.name == "bin"
+        }
+    }
+
+    /** A jar is only a valid cache if it opens as a zip with a manifest. */
+    fun isValidJar(file: File): Boolean {
+        if (!file.isFile || file.length() <= 0) return false
+        return try {
+            java.util.jar.JarFile(file).use { it.manifest != null }
+        } catch (_: Exception) { false }
+    }
+
+    /** True if file matches sha256 (blank sha = cannot verify, accept). */
+    fun sha256Ok(file: File, sha256: String?): Boolean {
+        if (sha256.isNullOrBlank()) return true
+        return try {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { inp ->
+                val buf = ByteArray(64 * 1024)
+                while (true) { val n = inp.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+                .equals(sha256.trim(), ignoreCase = true)
+        } catch (_: Exception) { false }
+    }
+
+    fun javaHomeOf(javaExe: File): File = javaExe.parentFile!!.parentFile!!
+
+    fun fixRuntimePermissions(dir: File) {
+        dir.walkTopDown().forEach { f ->
+            if (f.isFile) {
+                f.setReadable(true, false)
+                if (f.parentFile?.name == "bin" || f.name.endsWith(".so")) {
+                    f.setExecutable(true, false)
+                }
+            }
+        }
+    }
+
+    /** lib/server/libjvm.so (non-empty), for the direct JNI launcher. */
+    fun findLibjvm(javaHome: File): File? =
+        listOf("lib/server/libjvm.so", "lib/aarch64/server/libjvm.so")
+            .map { File(javaHome, it) }.firstOrNull { it.isFile && it.length() > 0 }
+            ?: javaHome.walkTopDown().firstOrNull {
+                it.isFile && it.name == "libjvm.so" && it.length() > 0
+            }
+
+    /** Main-Class from a jar manifest, for the JNI launcher. */
+    fun jarMainClass(jar: File): String? = try {
+        java.util.jar.JarFile(jar).use {
+            it.manifest?.mainAttributes?.getValue("Main-Class")
+        }
+    } catch (_: Exception) { null }
+
+    /** libjli.so of a downloaded JRE, for the jniLibs JVM launcher. */
+    fun findLibjli(javaHome: File): File? =
+        listOf("lib/libjli.so", "lib/jli/libjli.so", "lib/aarch64/jli/libjli.so")
+            .map { File(javaHome, it) }.firstOrNull { it.exists() }
+            ?: javaHome.walkTopDown().firstOrNull { it.isFile && it.name == "libjli.so" }
+
+    // Per-version Leaf cache index: mcVersion|fileName|size|sha256
+    // per line, jars in downloads/leaf/. Switching version A -> B
+    // archives A's jar there (rename, no copy) instead of letting
+    // B's download overwrite the only copy, so switching back to A
+    // reuses the saved jar with no network and no re-download.
+    private fun leafCacheDir(context: Context): File =
+        File(Paths.downloadsDir(context), "leaf").apply { mkdirs() }
+
+    private fun leafCacheIndex(context: Context):
+        MutableMap<String, List<String>> {
+        val index = File(leafCacheDir(context), "index.txt")
+        val out = mutableMapOf<String, List<String>>()
+        if (index.isFile) index.readLines().forEach { line ->
+            val parts = line.trim().split('|')
+            if (parts.size >= 4) out[parts[0]] = parts
+        }
+        return out
+    }
+
+    private fun saveLeafCacheIndex(
+        context: Context, index: Map<String, List<String>>
+    ) {
+        try {
+            AtomicFiles.writeText(File(leafCacheDir(context), "index.txt"), 
+                index.values.joinToString("\n") { it.joinToString("|") } +
+                    if (index.isEmpty()) "" else "\n")
+        } catch (_: Exception) {}
+    }
+
+    /** Returns the Leaf server jar for a Minecraft version. */
+    fun ensureLeaf(context: Context, mcVersion: String, log: (String) -> Unit): File {
+        val jar = File(Paths.serverDir(context), "server.jar")
+        val marker = File(Paths.serverDir(context), ".leaf-build")
+        // Cache-first across APK updates: a valid jar already downloaded
+        // for this Minecraft version is reused with NO network check and
+        // NO re-download. Marker: mcVersion|fileName|size|sha256 (older
+        // installs: fileName or fileName|size|sha256 -- those still get
+        // one API check below, then the marker is upgraded).
+        val markerParts = if (marker.exists())
+            marker.readText().trim().split('|') else emptyList()
+        if (markerParts.size >= 4 && markerParts[0] == mcVersion &&
+            isValidJar(jar)) {
+            val size = markerParts[2].toLongOrNull() ?: -1
+            if ((size <= 0 || jar.length() == size) &&
+                sha256Ok(jar, markerParts.getOrNull(3))) {
+                log("[PatatasMC] Using cached Leaf ${markerParts[1]} " +
+                    "for Minecraft $mcVersion (no download)")
+                return jar
+            }
+            log("[PatatasMC] Cached server.jar incomplete " +
+                "(${jar.length() / (1024 * 1024)}/${size / (1024 * 1024)} MB), re-downloading…")
+        }
+        // Saved jar for this version from an earlier switch.
+        val index = leafCacheIndex(context)
+        index[mcVersion]?.let { parts ->
+            val cached = File(leafCacheDir(context),
+                "$mcVersion-${parts[1]}")
+            val size = parts[2].toLongOrNull() ?: -1
+            if (isValidJar(cached) &&
+                (size <= 0 || cached.length() == size) &&
+                sha256Ok(cached, parts.getOrNull(3))) {
+                AtomicFiles.writeText(marker, parts.joinToString("|"))
+                log("[PatatasMC] Using cached Leaf ${parts[1]} " +
+                    "for Minecraft $mcVersion (no download)")
+                return cached
+            }
+        }
+        val build = try {
+            LeafApi.latestBuild(mcVersion)
+        } catch (e: Exception) {
+            // Offline: only reuse server.jar if it really is this
+            // version AND byte-identical to the marker (size+sha256,
+            // same gate as the live-cache branch above). A same-size
+            // corrupt jar that still opens as a zip must not boot
+            // just because the API is unreachable.
+            val markerSize = markerParts.getOrNull(2)?.toLongOrNull() ?: -1
+            if (markerParts.size >= 4 && markerParts[0] == mcVersion &&
+                isValidJar(jar) &&
+                (markerSize <= 0 || jar.length() == markerSize) &&
+                sha256Ok(jar, markerParts.getOrNull(3))) {
+                log("[PatatasMC] Leaf version check failed " +
+                    "(${e.message}); using cached ${markerParts[1]}")
+                return jar
+            }
+            throw IllegalStateException(
+                "Leaf $mcVersion is not saved intact on this phone yet " +
+                    "and the version check failed (${e.message}). " +
+                    "Connect once to download it; after that it is " +
+                    "reused with no download.")
+        }
+        val cachedName = if (markerParts.size >= 4) markerParts[1]
+            else markerParts.firstOrNull() ?: ""
+        if (jar.isFile && cachedName == build.fileName &&
+            (build.size <= 0 || jar.length() == build.size) && isValidJar(jar) &&
+            sha256Ok(jar, build.sha256)
+        ) {
+            AtomicFiles.writeText(marker, "$mcVersion|${build.fileName}|${build.size}|${build.sha256}")
+            log("[PatatasMC] Using cached Leaf ${build.fileName} (no download)")
+            return jar
+        }
+        if (jar.isFile && cachedName == build.fileName && build.size > 0) {
+            log("[PatatasMC] Cached server.jar is incomplete " +
+                "(${jar.length() / (1024 * 1024)}/${build.size / (1024 * 1024)} MB), re-downloading…")
+        }
+        // Archive the outgoing version's jar before the new download
+        // replaces server.jar, so switching back never re-downloads.
+        if (markerParts.size >= 4 && markerParts[0] != mcVersion &&
+            isValidJar(jar)) {
+            val oldMc = markerParts[0]
+            val archived = File(leafCacheDir(context),
+                "$oldMc-${markerParts[1]}")
+            val oldSize = markerParts[2].toLongOrNull() ?: -1
+            if (archived.isFile && archived.length() == jar.length()) {
+                jar.delete()
+            } else if (jar.renameTo(archived)) {
+                index[oldMc] = markerParts
+                saveLeafCacheIndex(context, index)
+                log("[PatatasMC] Saved Leaf ${markerParts[1]} " +
+                    "(Minecraft $oldMc) in cache for later reuse")
+            } else if (oldSize <= 0 || jar.length() == oldSize) {
+                try {
+                    jar.copyTo(archived, overwrite = true)
+                    index[oldMc] = markerParts
+                    saveLeafCacheIndex(context, index)
+                } catch (_: Exception) {}
+            }
+        }
+        log("[PatatasMC] Downloading Leaf $mcVersion (${build.fileName})…")
+        val downloaded = Net.download(
+            build.url, jar, sha256 = build.sha256,
+            expectedSize = build.size, onProgress = log
+        )
+        if (!downloaded)
+            log("[PatatasMC] Using cached Leaf ${build.fileName} (no download)")
+        AtomicFiles.writeText(marker, "$mcVersion|${build.fileName}|${build.size}|${build.sha256}")
+        return jar
+    }
+
+    /** Geyser + Floodgate so Bedrock (phone/console) players can join the Java server. */
+    fun ensureBedrock(context: Context, log: (String) -> Unit) {
+        val plugins = Paths.pluginsDir(context)
+        // Each jar on its own: the old all-or-nothing check called
+        // download for both when one was missing, and Net.download
+        // then refused to replace a corrupt non-empty jar at all.
+        val pieces = listOf(
+            "Geyser" to ("Geyser-Spigot.jar" to
+                "https://download.geysermc.org/v2/projects/geyser/versions/latest/builds/latest/downloads/spigot"),
+            "Floodgate" to ("floodgate-spigot.jar" to
+                "https://download.geysermc.org/v2/projects/floodgate/versions/latest/builds/latest/downloads/spigot")
+        )
+        for ((label, fileAndUrl) in pieces) {
+            val (fileName, url) = fileAndUrl
+            val dest = File(plugins, fileName)
+            // Re-enable after toggle-off: restore the parked jar
+            // instead of re-downloading (cache promise). Also when
+            // dest exists but is corrupt (crash mid-restore copy):
+            // rename-over replaces it without truncating first.
+            val parked = File(plugins, "$fileName.disabled")
+            if (!isValidJar(dest) && isValidJar(parked)) {
+                if (!parked.renameTo(dest)) {
+                    parked.copyTo(dest, overwrite = true); parked.delete()
+                }
+                dest.setLastModified(System.currentTimeMillis())
+                log("[PatatasMC] Restored cached $label (Bedrock back on)")
+            }
+            // Crash mid weekly-refresh swap left dest corrupt/missing
+            // but the .bak rollback intact: restore it (rename-over)
+            // instead of forcing a re-download. Its old mtime is
+            // kept, so the weekly refresh still retries when online.
+            val bak = File(plugins, "$fileName.bak")
+            if (!isValidJar(dest) && isValidJar(bak)) {
+                if (bak.renameTo(dest))
+                    log("[PatatasMC] Restored $label from backup " +
+                        "(live jar was corrupt/missing)")
+            }
+            val ageMs = System.currentTimeMillis() - dest.lastModified()
+            if (isValidJar(dest) && ageMs < 7L * 24 * 3600 * 1000) {
+                log("[PatatasMC] Using cached $label (no download)")
+            } else if (isValidJar(dest)) {
+                // Weekly refresh; stale jar kept if download fails.
+                try {
+                    val tmp = File(plugins, "$fileName.new")
+                    Net.download(url, tmp, onProgress = log)
+                    if (isValidJar(tmp)) {
+                        // Keep previous build for rollback if latest
+                        // drops this Leaf/MC protocol (audit risk 5).
+                        // Via .bak.tmp + rename so a crash mid-copy
+                        // cannot truncate the only rollback copy.
+                        try {
+                            val bakTmp = File(plugins, "$fileName.bak.tmp")
+                            dest.copyTo(bakTmp, overwrite = true)
+                            if (!bakTmp.renameTo(
+                                    File(plugins, "$fileName.bak")))
+                                bakTmp.delete()
+                        } catch (_: Exception) {}
+                        // Rename-over (same folder): the live jar is
+                        // never truncated in place. Copy only as a
+                        // last resort; .bak restore above then covers
+                        // a crash during that copy.
+                        if (!tmp.renameTo(dest)) {
+                            tmp.copyTo(dest, overwrite = true); tmp.delete()
+                        }
+                        dest.setLastModified(System.currentTimeMillis())
+                        log("[PatatasMC] Updated $label")
+                    } else { tmp.delete(); log("[PatatasMC] Using cached $label (update invalid)") }
+                } catch (e: Exception) {
+                    log("[PatatasMC] Using cached $label (update check failed: ${e.message})")
+                }
+            } else {
+                log("[PatatasMC] Downloading $label (Bedrock support)…")
+                Net.download(url, dest, onProgress = log)
+            }
+        }
+        // Pre-seed the two settings kids always forget. Geyser keeps unknown keys
+        // and fills in the rest of its config on first start.
+        val geyserDir = File(plugins, "Geyser-Spigot").apply { mkdirs() }
+        val config = File(geyserDir, "config.yml")
+        if (!config.exists())
+            AtomicFiles.writeText(config, YamlGuard.GEYSER_SEED)
+    }
+
+    /** Bedrock toggle OFF on Leaf: park Geyser/Floodgate jars as
+     *  .disabled so 19132 really closes. Config folders + Floodgate
+     *  key.pem stay, so turning it back on is instant/offline. */
+    fun disableBedrock(context: Context, log: (String) -> Unit) {
+        val plugins = Paths.pluginsDir(context)
+        var parkedAny = false
+        var failedAny = false
+        for (fileName in listOf("Geyser-Spigot.jar", "floodgate-spigot.jar")) {
+            val dest = File(plugins, fileName)
+            if (!dest.exists()) continue
+            val parked = File(plugins, "$fileName.disabled")
+            // Corrupt live jar + valid parked copy: drop the corrupt
+            // one and keep the parked copy, instead of deleting the
+            // only good jar and parking the corrupt one (next ON
+            // would then force a re-download / fail offline).
+            if (!isValidJar(dest) && isValidJar(parked)) {
+                // Only claim parked if the corrupt live jar is
+                // really gone; a failed delete would leave it in
+                // plugins/ and 19132 would not actually close.
+                if (dest.delete() || !dest.exists()) parkedAny = true
+                else { failedAny = true
+                    log("[PatatasMC] Warning: could not remove " +
+                    "corrupt $fileName; Bedrock may still load.") }
+                continue
+            }
+            // Rename-over (same folder) replaces any older parked
+            // jar atomically; no delete-first window.
+            if (dest.renameTo(parked)) { parkedAny = true; continue }
+            // Copy fallback via .disabled.tmp + rename-over: a
+            // direct copyTo(parked, overwrite) truncates the valid
+            // parked jar in place, so a crash/full disk mid-copy
+            // destroys the only good copy, and its exception would
+            // abort the whole server start over a Bedrock toggle.
+            try {
+                val tmp = File(plugins, "$fileName.disabled.tmp")
+                dest.copyTo(tmp, overwrite = true)
+                if (tmp.renameTo(parked) && (dest.delete() || !dest.exists()))
+                    parkedAny = true
+                else {
+                    tmp.delete(); failedAny = true
+                    log("[PatatasMC] Warning: could not park " +
+                        "$fileName; Bedrock may still load.")
+                }
+            } catch (e: Exception) {
+                File(plugins, "$fileName.disabled.tmp").delete()
+                failedAny = true
+                log("[PatatasMC] Warning: could not park " +
+                    "$fileName (${e.message}); Bedrock may still load.")
+            }
+        }
+        // Only claim 19132 closed when nothing failed to park: with
+        // one jar parked and the other still live, Geyser can still
+        // load and bind 19132 despite the toggle being OFF.
+        if (parkedAny && !failedAny)
+            log("[PatatasMC] Bedrock off: Geyser/Floodgate parked, " +
+                "port 19132 closed. Turn Bedrock on to restore from cache.")
+        else if (failedAny)
+            log("[PatatasMC] Warning: Bedrock off incomplete; " +
+                "port 19132 may still be open (see warnings above).")
+    }
+
+    /** Fabric Geyser config seed: without it Geyser defaults to
+     *  auth-type online (paid Java account for every Bedrock player). */
+    fun seedFabricBedrock(context: Context, log: (String) -> Unit) {
+        val dir = File(Paths.serverDir(context), "config/Geyser-Fabric")
+            .apply { mkdirs() }
+        val config = File(dir, "config.yml")
+        if (!config.exists()) {
+            AtomicFiles.writeText(config, YamlGuard.GEYSER_SEED)
+            log("[PatatasMC] Geyser Fabric config seeded " +
+                "(Bedrock 19132, auth-type floodgate).")
+        }
+    }
+
+    // ---- per-version plugin/mod cache -------------------------------
+    // downloads/<kind>-cache/index.txt, one line per saved build:
+    // slug|mcVersion|loader|fileName|sha512 (loader "-" for plugins).
+    // Deselecting a plugin/mod or switching Minecraft version only
+    // removes the live jar; the saved copy stays, so re-selecting or
+    // switching back copies from cache with no API and no download.
+    private fun cacheDir(context: Context, kind: String): File =
+        File(Paths.downloadsDir(context), "$kind-cache").apply { mkdirs() }
+
+    private fun cacheIndex(
+        context: Context, kind: String
+    ): MutableMap<String, List<String>> {
+        val out = mutableMapOf<String, List<String>>()
+        val index = File(cacheDir(context, kind), "index.txt")
+        if (index.isFile) index.readLines().forEach { line ->
+            val parts = line.trim().split('|')
+            if (parts.size >= 5)
+                out["${parts[0]}|${parts[1]}|${parts[2]}"] = parts
+        }
+        return out
+    }
+
+    private fun saveCacheIndex(
+        context: Context, kind: String, index: Map<String, List<String>>
+    ) {
+        try {
+            AtomicFiles.writeText(File(cacheDir(context, kind), "index.txt"), 
+                index.values.joinToString("\n") { it.joinToString("|") } +
+                    if (index.isEmpty()) "" else "\n")
+        } catch (_: Exception) {}
+    }
+
+    private fun cacheFile(
+        context: Context, kind: String, parts: List<String>
+    ): File = File(cacheDir(context, kind),
+        "${parts[0]}-${parts[1]}-${parts[2]}-${parts[3]}")
+
+    /** .mrpack is a plain zip (no jar manifest): readable zip + sha. */
+    private fun validCachedPack(file: File, sha512: String?): Boolean =
+        file.isFile && file.length() > 0 &&
+            (sha512.isNullOrBlank() ||
+                Net.hash(file, "SHA-512").equals(sha512, true)) &&
+            try {
+                java.util.zip.ZipFile(file).use {
+                    it.getEntry("modrinth.index.json") != null
+                }
+            } catch (_: Exception) { false }
+
+    private fun validCachedJar(file: File, sha512: String?): Boolean =
+        isValidJar(file) && (sha512.isNullOrBlank() ||
+            Net.hash(file, "SHA-512").equals(sha512, true))
+
+    /** Copy a saved jar into place atomically (temp + rename-over;
+     *  the live jar is never truncated by an in-place copy). */
+    private fun installFromCache(cached: File, dest: File) {
+        dest.parentFile?.mkdirs()
+        val tmp = File(dest.parentFile, dest.name + ".tmp")
+        cached.copyTo(tmp, overwrite = true)
+        if (!tmp.renameTo(dest)) {
+            // Same-folder rename-over should not fail on Android;
+            // if the FS refuses, remove dest and retry the rename
+            // before any truncating copy. The cached source stays
+            // intact either way, so a crash here self-heals on the
+            // next installFromCache.
+            if (dest.exists()) dest.delete()
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true); tmp.delete()
+            }
+        }
+    }
+
+    private fun rememberInCache(
+        context: Context, kind: String,
+        index: MutableMap<String, List<String>>,
+        slug: String, mcVersion: String, loader: String,
+        fileName: String, sha512: String?, liveJar: File
+    ) {
+        try {
+            val parts = listOf(slug, mcVersion, loader, fileName,
+                sha512 ?: "")
+            val dest = cacheFile(context, kind, parts)
+            if (!validCachedJar(dest, sha512) && liveJar.isFile)
+                installFromCache(liveJar, dest)
+            index["$slug|$mcVersion|$loader"] = parts
+            saveCacheIndex(context, kind, index)
+        } catch (_: Exception) {}
+    }
+
+    fun installPlugins(
+        context: Context,
+        slugs: Set<String>,
+        mcVersion: String,
+        log: (String) -> Unit,
+        cleanupDeselected: Boolean = true
+    ) {
+        // Track jars we installed (slug=file) so an updated plugin or a
+        // deselected one never leaves a duplicate/old jar behind, which
+        // Paper rejects or loads twice.
+        val pluginsDir = Paths.pluginsDir(context)
+        val managedFile = File(pluginsDir, ".patatasmc-managed")
+        val managed = if (managedFile.exists()) managedFile.readLines()
+            .mapNotNull { val i = it.indexOf('='); if (i > 0) it.take(i) to it.drop(i + 1) else null }
+            .toMap().toMutableMap() else mutableMapOf()
+        val index = cacheIndex(context, "plugin")
+        for ((slug, fileName) in managed.toMap()) {
+            if (cleanupDeselected && slug !in slugs) {
+                // Live jar goes, saved cache copy stays for re-select.
+                File(pluginsDir, fileName.substringBefore('|')).delete()
+                managed.remove(slug)
+                log("[PatatasMC] Plugin $slug deselected, removed " +
+                    "live jar (saved copy kept in cache)")
+            }
+        }
+        for (slug in slugs) {
+            try {
+                // Managed value: fileName|sha512|mcVersion (older: fileName).
+                // Valid cached jar for this version = no API, no download,
+                // and the plugin's own config/data folder is never touched.
+                val cachedParts = managed[slug]?.split('|')
+                if (cachedParts != null && cachedParts.size >= 3 &&
+                    cachedParts[2] == mcVersion &&
+                    validCachedJar(File(pluginsDir, cachedParts[0]),
+                        cachedParts[1].takeIf { it.isNotBlank() })
+                ) {
+                    rememberInCache(context, "plugin", index, slug,
+                        mcVersion, "-", cachedParts[0],
+                        cachedParts[1].takeIf { it.isNotBlank() },
+                        File(pluginsDir, cachedParts[0]))
+                    log("[PatatasMC] Using cached plugin $slug " +
+                        "(${cachedParts[0]}, no download)")
+                    continue
+                }
+                // Saved build for this version from an earlier switch
+                // or deselect: copy from cache, no API, no download.
+                val indexedPlugin = index["$slug|$mcVersion|-"]
+                if (indexedPlugin != null) {
+                    val parts = indexedPlugin
+                    val cached = cacheFile(context, "plugin", parts)
+                    if (validCachedJar(cached,
+                            parts[4].takeIf { it.isNotBlank() })) {
+                        val dest = File(pluginsDir, parts[3])
+                        installFromCache(cached, dest)
+                        val old = managed[slug]?.substringBefore('|')
+                        if (old != null && old != parts[3])
+                            File(pluginsDir, old).delete()
+                        managed[slug] = "${parts[3]}|${parts[4]}|$mcVersion"
+                        log("[PatatasMC] Using cached plugin $slug " +
+                            "(${parts[3]}, no download)")
+                        continue
+                    }
+                }
+                val file = ModrinthApi.latestPlugin(slug, mcVersion)
+                if (file == null) {
+                    log("[PatatasMC] Plugin $slug: no build for Minecraft $mcVersion, skipped")
+                    continue
+                }
+                val dest = File(pluginsDir, file.fileName)
+                if (validCachedJar(dest, file.sha512)) {
+                    log("[PatatasMC] Using cached plugin $slug " +
+                        "(${file.fileName}, no download)")
+                } else {
+                    log("[PatatasMC] Downloading plugin $slug (${file.fileName})…")
+                    Net.download(file.url, dest,
+                        sha512 = file.sha512, onProgress = log)
+                }
+                // Old jar removed only after the new one is proven.
+                val old = managed[slug]?.substringBefore('|')
+                if (old != null && old != file.fileName)
+                    File(pluginsDir, old).delete()
+                managed[slug] = "${file.fileName}|${file.sha512 ?: ""}|$mcVersion"
+                rememberInCache(context, "plugin", index, slug,
+                    mcVersion, "-", file.fileName, file.sha512, dest)
+            } catch (e: Exception) {
+                log("[PatatasMC] Plugin $slug failed: ${e.message}")
+            }
+        }
+        AtomicFiles.writeText(managedFile, managed.entries.joinToString("\n") { "${it.key}=${it.value}" })
+    }
+
+
+    /** Fabric server launcher jar (downloads vanilla + loader on first run).
+     *  Per-version saved copy in downloads/, so A -> B -> A never
+     *  re-downloads the launcher. */
+    fun ensureFabric(context: Context, mcVersion: String, log: (String) -> Unit): File {
+        val jar = File(Paths.serverDir(context), "fabric-server.jar")
+        val marker = File(Paths.serverDir(context), ".fabric-build")
+        val saved = File(Paths.downloadsDir(context),
+            "fabric-$mcVersion.jar")
+        if (isValidJar(saved)) {
+            AtomicFiles.writeText(marker, mcVersion)
+            log("[PatatasMC] Using cached Fabric server for " +
+                "Minecraft $mcVersion (no download)")
+            return saved
+        }
+        val markerVersion = if (marker.exists())
+            marker.readText().trim() else ""
+        if (markerVersion == mcVersion && isValidJar(jar)) {
+            log("[PatatasMC] Using cached Fabric server for " +
+                "Minecraft $mcVersion (no download)")
+            return jar
+        }
+        // Archive the outgoing version's launcher before replacing.
+        if (markerVersion.isNotBlank() && markerVersion != mcVersion &&
+            isValidJar(jar)) {
+            val archived = File(Paths.downloadsDir(context),
+                "fabric-$markerVersion.jar")
+            if (!isValidJar(archived)) {
+                try { installFromCache(jar, archived) } catch (_: Exception) {}
+            }
+        }
+        log("[PatatasMC] Downloading Fabric server launcher for Minecraft $mcVersion…")
+        Net.download(FabricApi.serverJarUrl(mcVersion), saved, onProgress = log)
+        AtomicFiles.writeText(marker, mcVersion)
+        return saved
+    }
+
+    /** NeoForge installer jar; ServerEngine runs it once (--installServer).
+     *  Once installed for a Minecraft version, the installed build is
+     *  reused with NO version API call: the old flow asked Maven for
+     *  "latest" every start and downloaded + reinstalled whenever a
+     *  newer NeoForge build appeared. */
+    fun ensureNeoForgeInstaller(
+        context: Context, mcVersion: String, log: (String) -> Unit
+    ): Pair<File, String> {
+        val serverDir = Paths.serverDir(context)
+        val marker = File(serverDir, ".neoforge-build")
+        fun argsFile(version: String) = File(serverDir,
+            "libraries/net/neoforged/neoforge/$version/unix_args.txt")
+        fun installerJar(version: String) = File(
+            Paths.downloadsDir(context), "neoforge-$version-installer.jar")
+        if (marker.isFile) {
+            val parts = marker.readText().trim().split('|')
+            if (parts.size >= 2 && parts[0] == mcVersion &&
+                argsFile(parts[1]).isFile) {
+                log("[PatatasMC] Using cached NeoForge ${parts[1]} " +
+                    "for Minecraft $mcVersion (no download)")
+                return installerJar(parts[1]) to parts[1]
+            }
+        }
+        // Legacy install without marker: reuse an already-installed
+        // build for this Minecraft version instead of asking Maven.
+        val prefix = (if (mcVersion.startsWith("1."))
+            mcVersion.removePrefix("1.") else mcVersion) + "."
+        val installed = File(serverDir,
+            "libraries/net/neoforged/neoforge").listFiles()
+            ?.filter {
+                it.isDirectory && it.name.startsWith(prefix) &&
+                    File(it, "unix_args.txt").isFile
+            }
+            ?.map { it.name }
+            ?.sortedWith(compareBy(
+                { v: String -> v.contains("beta") },
+                { v: String -> v.split('.')
+                    .map { n -> n.takeWhile(Char::isDigit)
+                        .toIntOrNull() ?: 0 }
+                    .fold(0L) { acc, n -> acc * 1000 + n } }
+            ))
+            ?.lastOrNull()
+        if (installed != null) {
+            AtomicFiles.writeText(marker, "$mcVersion|$installed")
+            log("[PatatasMC] Using cached NeoForge $installed " +
+                "for Minecraft $mcVersion (no download)")
+            return installerJar(installed) to installed
+        }
+        val version = NeoForgeApi.latestVersion(mcVersion)
+        val jar = installerJar(version)
+        if (!isValidJar(jar)) {
+            log("[PatatasMC] Downloading NeoForge $version installer…")
+            Net.download(NeoForgeApi.installerUrl(version), jar, onProgress = log)
+        } else log("[PatatasMC] Using cached NeoForge $version installer (no download)")
+        AtomicFiles.writeText(marker, "$mcVersion|$version")
+        return jar to version
+    }
+
+    /** Mods for Fabric/NeoForge, same managed-cache rules as plugins. */
+    fun installMods(
+        context: Context, slugs: Set<String>, mcVersion: String,
+        loader: String, log: (String) -> Unit, cleanupDeselected: Boolean = true
+    ) {
+        val modsDir = Paths.modsDir(context)
+        val managedFile = File(modsDir, ".patatasmc-managed")
+        val managed = if (managedFile.exists()) managedFile.readLines()
+            .mapNotNull { val i = it.indexOf('='); if (i > 0) it.take(i) to it.drop(i + 1) else null }
+            .toMap().toMutableMap() else mutableMapOf()
+        val index = cacheIndex(context, "mod")
+        for ((slug, value) in managed.toMap()) {
+            if (cleanupDeselected && slug !in slugs) {
+                File(modsDir, value.substringBefore('|')).delete()
+                managed.remove(slug)
+                log("[PatatasMC] Mod $slug deselected, removed " +
+                    "live jar (saved copy kept in cache)")
+            }
+        }
+        for (slug in slugs) {
+            try {
+                val cached = managed[slug]?.split('|')
+                // sha512 verified too now: the old check accepted any
+                // jar with a manifest, so a corrupt mod stayed forever.
+                if (cached != null && cached.size >= 4 &&
+                    cached[2] == mcVersion && cached[3] == loader &&
+                    validCachedJar(File(modsDir, cached[0]),
+                        cached[1].takeIf { it.isNotBlank() })) {
+                    rememberInCache(context, "mod", index, slug,
+                        mcVersion, loader, cached[0],
+                        cached[1].takeIf { it.isNotBlank() },
+                        File(modsDir, cached[0]))
+                    log("[PatatasMC] Using cached mod $slug " +
+                        "(${cached[0]}, no download)")
+                    continue
+                }
+                val indexedMod = index["$slug|$mcVersion|$loader"]
+                if (indexedMod != null) {
+                    val parts = indexedMod
+                    val saved = cacheFile(context, "mod", parts)
+                    if (validCachedJar(saved,
+                            parts[4].takeIf { it.isNotBlank() })) {
+                        installFromCache(saved, File(modsDir, parts[3]))
+                        val old = managed[slug]?.substringBefore('|')
+                        if (old != null && old != parts[3])
+                            File(modsDir, old).delete()
+                        managed[slug] =
+                            "${parts[3]}|${parts[4]}|$mcVersion|$loader"
+                        log("[PatatasMC] Using cached mod $slug " +
+                            "(${parts[3]}, no download)")
+                        continue
+                    }
+                }
+                val file = ModrinthMods.latestFile(slug, mcVersion, loader)
+                if (file == null) {
+                    log("[PatatasMC] Mod $slug: no $loader build for Minecraft $mcVersion, skipped")
+                    continue
+                }
+                val dest = File(modsDir, file.fileName)
+                if (validCachedJar(dest, file.sha512)) {
+                    log("[PatatasMC] Using cached mod $slug " +
+                        "(${file.fileName}, no download)")
+                } else {
+                    log("[PatatasMC] Downloading mod $slug (${file.fileName})…")
+                    Net.download(file.url, dest,
+                        sha512 = file.sha512, onProgress = log)
+                }
+                val old = managed[slug]?.substringBefore('|')
+                if (old != null && old != file.fileName)
+                    File(modsDir, old).delete()
+                managed[slug] =
+                    "${file.fileName}|${file.sha512 ?: ""}|$mcVersion|$loader"
+                rememberInCache(context, "mod", index, slug,
+                    mcVersion, loader, file.fileName, file.sha512, dest)
+            } catch (e: Exception) {
+                log("[PatatasMC] Mod $slug failed: ${e.message}")
+            }
+        }
+        AtomicFiles.writeText(managedFile, managed.entries.joinToString("\n") { "${it.key}=${it.value}" })
+    }
+
+    /**
+     * Modrinth modpack (.mrpack): download pack, install every server
+     * file from modrinth.index.json (sha512), apply overrides/ +
+     * server-overrides/. Zip-slip guarded. Free, official CDN only.
+     */
+    fun installModpack(
+        context: Context, slug: String, mcVersion: String,
+        loader: String, log: (String) -> Unit
+    ) {
+        val file = ModrinthMods.latestFile(slug, mcVersion, loader)
+            ?: throw IllegalStateException(
+                "No $loader modpack build of $slug for Minecraft $mcVersion")
+        val pack = File(Paths.downloadsDir(context), file.fileName)
+        val packMarker = File(Paths.serverDir(context),
+            ".modpack-$slug")
+        val packKey = "$mcVersion|$loader|${file.fileName}|${file.sha512 ?: ""}"
+        val alreadyInstalled = packMarker.isFile &&
+            packMarker.readText().trim() == packKey &&
+            validCachedPack(pack, file.sha512)
+        if (validCachedPack(pack, file.sha512)) {
+            log("[PatatasMC] Using cached modpack $slug " +
+                "(${file.fileName}, no download)")
+        } else {
+            log("[PatatasMC] Downloading modpack $slug (${file.fileName})…")
+            Net.download(file.url, pack, sha512 = file.sha512, onProgress = log)
+        }
+        val serverDir = Paths.serverDir(context)
+        var indexJson: String? = null
+        java.util.zip.ZipFile(pack).use { zip ->
+            zip.getEntry("modrinth.index.json")?.let {
+                indexJson = zip.getInputStream(it).bufferedReader().readText()
+            }
+            // Overrides only on a genuinely new pack install:
+            // re-applying them on every re-entry would overwrite
+            // the user's config/world edits with pack defaults.
+            val entries = if (alreadyInstalled) null else zip.entries()
+            while (entries != null && entries.hasMoreElements()) {
+                val e = entries.nextElement()
+                val rel = when {
+                    e.name.startsWith("server-overrides/") ->
+                        e.name.removePrefix("server-overrides/")
+                    e.name.startsWith("overrides/") ->
+                        e.name.removePrefix("overrides/")
+                    else -> continue
+                }
+                if (rel.isBlank() || e.isDirectory) continue
+                val out = File(serverDir, rel)
+                if (!out.canonicalPath.startsWith(
+                        serverDir.canonicalPath + File.separator)) continue
+                out.parentFile?.mkdirs()
+                zip.getInputStream(e).use { input ->
+                    out.outputStream().use { input.copyTo(it) }
+                }
+            }
+        }
+        val index = org.json.JSONObject(
+            indexJson ?: throw IllegalStateException("Bad modpack: no modrinth.index.json"))
+        val files = index.optJSONArray("files") ?: org.json.JSONArray()
+        var installed = 0
+        for (i in 0 until files.length()) {
+            val f = files.getJSONObject(i)
+            val env = f.optJSONObject("env")?.optString("server") ?: "required"
+            if (env == "unsupported") continue
+            val path = f.getString("path")
+            val out = File(serverDir, path)
+            if (!out.canonicalPath.startsWith(
+                    serverDir.canonicalPath + File.separator)) continue
+            val sha512 = f.optJSONObject("hashes")?.optString("sha512")
+            if (out.isFile && !sha512.isNullOrBlank() &&
+                Net.hash(out, "SHA-512").equals(sha512, true)) { installed++; continue }
+            // No hash in the index: same size = same file, keep it
+            // instead of re-downloading on every pack install.
+            val fileSize = f.optLong("fileSize", -1)
+            if (out.isFile && sha512.isNullOrBlank() &&
+                fileSize > 0 && out.length() == fileSize) { installed++; continue }
+            val url = f.getJSONArray("downloads").getString(0)
+            log("Modpack file ${i + 1}/${files.length()}: $path")
+            Net.download(url, out, sha512 = sha512?.takeIf { it.isNotBlank() },
+                onProgress = log)
+            installed++
+        }
+        AtomicFiles.writeText(packMarker, packKey)
+        log("[PatatasMC] Modpack $slug installed: $installed server files " +
+            "(saved on this phone; re-install reuses the cache). Restart to play.")
+    }
+
+    /** Pumpkin: native Rust server, official Android ARM64 binary (~225 MB). */
+    fun ensurePumpkin(context: Context, log: (String) -> Unit): File {
+        val dest = File(Paths.binDir(context), "pumpkin")
+        val marker = File(Paths.binDir(context), ".pumpkin-build")
+        if (dest.isFile && dest.length() > 0) {
+            val size = if (marker.exists())
+                marker.readText().trim().split('|')
+                    .getOrNull(1)?.toLongOrNull() ?: -1 else -1
+            // Marker missing (legacy) but a real ELF binary is
+            // saved: reuse it instead of downloading 225 MB again.
+            if ((size <= 0 || dest.length() == size) &&
+                NativeExec.elfType(dest) in listOf(2, 3)) {
+                if (!marker.exists())
+                    AtomicFiles.writeText(marker, "pumpkin-aarch64-android|${dest.length()}|")
+                if (!dest.canExecute()) dest.setExecutable(true, false)
+                log("[PatatasMC] Using cached Pumpkin (no download)")
+                return dest
+            }
+        }
+        log("[PatatasMC] Downloading Pumpkin (Rust server, about 225 MB, one time)…")
+        val assets = GitHubApi.releaseAssets("Pumpkin-MC/Pumpkin")
+        val asset = assets.firstOrNull { it.name == "pumpkin-aarch64-android" }
+            ?: throw IllegalStateException("Pumpkin Android ARM64 build not found in latest release")
+        Net.download(
+            asset.url, dest, sha256 = asset.sha256,
+            expectedSize = asset.size, onProgress = log
+        )
+        dest.setExecutable(true, false)
+        AtomicFiles.writeText(marker, "${asset.name}|${asset.size}|${asset.sha256 ?: ""}")
+        return dest
+    }
+
+    /**
+     * Playit agent. There is no official Android build; the Linux aarch64 build
+     * is a static musl binary, which is what Termux users run on Android.
+     * First run prints a claim link; the user opens it once, free account,
+     * then creates a Minecraft Java tunnel to 127.0.0.1:25565
+     * (and a UDP tunnel to 19132 for Bedrock) in the Playit dashboard.
+     */
+    fun ensurePlayit(context: Context, log: (String) -> Unit): File {
+        // Bundled in jniLibs as libplayit.so (playit-linux-aarch64 v2.1.1,
+        // sha256 99e3ad83...): nativeLibraryDir stays executable under
+        // W^X, and this static ET_EXEC binary can never run via linker64
+        // ("unexpected e_type: 2" on the 2026-12-24 phone test).
+        Paths.bundledNative(context, "libplayit.so")?.let {
+            log("[PatatasMC] Using bundled Playit agent (no download)")
+            return it
+        }
+        val dest = File(Paths.binDir(context), "playit")
+        if (dest.isFile && dest.length() > 0 &&
+            NativeExec.elfType(dest) in listOf(2, 3)) {
+            log("[PatatasMC] Using cached Playit agent (no download)")
+            return dest
+        }
+        log("[PatatasMC] Downloading Playit tunnel agent…")
+        val assets = GitHubApi.releaseAssets("playit-cloud/playit-agent")
+        // Fallback only: bundled daemon is the norm. Require the
+        // daemon asset explicitly; playit-cli cannot run as playitd.
+        val asset = assets.firstOrNull {
+            it.name.contains("aarch64") && it.name.contains("playitd")
+        } ?: throw IllegalStateException(
+            "Playit daemon aarch64 build not found in latest release")
+        Net.download(asset.url, dest, sha256 = asset.sha256, onProgress = log)
+        dest.setExecutable(true, false)
+        return dest
+    }
+
+    /** playit-cli frontend (bundled libplayitcli.so, v2.1.1 aarch64,
+     *  sha256 52560eb0...): `setup` against the daemon socket prints
+     *  the claim link. Null if the bundled copy is missing. */
+    fun ensurePlayitCli(context: Context, log: (String) -> Unit): File? =
+        Paths.bundledNative(context, "libplayitcli.so")
+
+    private fun extractTarXz(archive: File, destDir: File) {
+        destDir.mkdirs()
+        val canonicalDest = destDir.canonicalPath
+        archive.inputStream().buffered().use { raw ->
+            XZCompressorInputStream(raw).use { xz ->
+                TarArchiveInputStream(xz).use { tar ->
+                    var entry = tar.nextTarEntry
+                    while (entry != null) {
+                        val out = File(destDir, entry.name)
+                        // Zip-slip guard: never write outside the runtime folder.
+                        if (out.canonicalPath != canonicalDest &&
+                            !out.canonicalPath.startsWith(canonicalDest + File.separator)) {
+                            entry = tar.nextTarEntry
+                            continue
+                        }
+                        if (entry.isDirectory) {
+                            out.mkdirs()
+                        } else if (entry.isSymbolicLink) {
+                            out.parentFile?.mkdirs()
+                            if (out.exists()) out.delete()
+                            try {
+                                android.system.Os.symlink(entry.linkName, out.absolutePath)
+                            } catch (_: Exception) {
+                                // Fall back to a copy of the target if present.
+                                val target = File(out.parentFile, entry.linkName)
+                                if (target.isFile) target.copyTo(out, overwrite = true)
+                            }
+                        } else {
+                            out.parentFile?.mkdirs()
+                            out.outputStream().use { tar.copyTo(it) }
+                        }
+                        entry = tar.nextTarEntry
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Starting native binaries on Android 10+ is restricted (W^X): apps
+ * targeting SDK 29+ may not execve() files from their writable data
+ * folder. PatatasMC therefore layers three routes:
+ *  1. jniLibs launchers in nativeLibraryDir (always executable):
+ *     libjvmlauncher.so dlopen()s the JRE's libjli.so in-process
+ *     (PojavLauncher/Amethyst route), libplayit.so is the Playit agent.
+ *  2. targetSdk 28, which keeps direct exec of downloaded binaries
+ *     working on Android 10+ (the Termux route) for sideload installs.
+ *  3. /system/bin/linker64 as a last resort, ONLY for PIE (ET_DYN)
+ *     binaries: linker64 rejects static ET_EXEC files such as Playit
+ *     with "unexpected e_type: 2" (real-phone test 2026-12-24), and a
+ *     downloaded bin/java launched through it still died with
+ *     "Permission denied" when it tried to exec itself.
+ */
+object NativeExec {
+    fun start(
+        command: List<String>,
+        workDir: File,
+        env: Map<String, String> = emptyMap()
+    ): Process {
+        val attempts = mutableListOf(command)
+        if (!command.first().endsWith("linker64") &&
+            elfType(File(command.first())) == 3) { // ET_DYN = PIE
+            attempts += listOf("/system/bin/linker64") + command
+        }
+        var lastError: Exception? = null
+        for (attempt in attempts) {
+            try {
+                val builder = ProcessBuilder(attempt)
+                    .directory(workDir)
+                    .redirectErrorStream(true)
+                builder.environment().putAll(env)
+                return builder.start()
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw IllegalStateException(
+            "Could not start ${File(command.first()).name}: ${lastError?.message}. " +
+                "This Android version may block downloaded programs; see docs/TESTING.md.",
+            lastError
+        )
+    }
+
+    /** ELF e_type (2 = ET_EXEC static, 3 = ET_DYN PIE/shared), -1 unknown. */
+    fun elfType(file: File): Int = try {
+        val header = ByteArray(18)
+        file.inputStream().use { it.read(header) }
+        if (header[0] != 0x7f.toByte() || header[1] != 'E'.code.toByte()) -1
+        else (header[16].toInt() and 0xff) or ((header[17].toInt() and 0xff) shl 8)
+    } catch (_: Exception) {
+        -1
+    }
+}

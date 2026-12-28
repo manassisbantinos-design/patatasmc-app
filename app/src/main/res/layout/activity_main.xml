@@ -1,0 +1,1138 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0F1512"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <!-- Hero -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            app:cardBackgroundColor="#10261A"
+            app:cardCornerRadius="20dp"
+            app:strokeColor="#1E4630"
+            app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🥔 PatatasMC"
+                android:textColor="#FFFFFF"
+                android:textSize="32sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Your Minecraft server, on your phone. Play with friends anywhere."
+                android:textColor="#C9E7D4"
+                android:textSize="16sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="✓ Free forever   ✓ No ads   ✓ No premium   ✓ Open source"
+                android:textColor="#4ADE80"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Java + Bedrock · Plugins &amp; mods · Free public address"
+                android:textColor="#9FB3A8"
+                android:textSize="13sp" />
+        </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Guided setup steps -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/guidedCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            app:cardBackgroundColor="#18211C"
+            app:cardCornerRadius="16dp"
+            app:strokeColor="#26352C"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Guided setup"
+                    android:textColor="#FFFFFF"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:lineSpacingMultiplier="1.35"
+                    android:text="1  Pick a name &amp; version&#10;2  Press ▶ Play with friends&#10;3  Tap 🔗 Connect free once&#10;4  Share the address with friends"
+                    android:textColor="#D7E4DC"
+                    android:textSize="15sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            app:cardBackgroundColor="#18211C"
+            app:cardCornerRadius="16dp"
+            app:strokeColor="#26352C"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:id="@+id/statusText"
+                    android:accessibilityLiveRegion="polite"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="● Stopped"
+                    android:textColor="#FFC857"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/statusHintText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="Press Play — your saved world loads again."
+                    android:textColor="#9FB3A8"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/addressText"
+                    android:accessibilityLiveRegion="polite"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Your friends-join address appears here"
+                    android:textColor="#D7E4DC"
+                    android:textIsSelectable="true"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:id="@+id/deviceText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Checking device…"
+                    android:textColor="#9FB3A8"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/startButton"
+                        android:maxLines="1"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:text="Create &amp; Start" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/stopButton"
+                        android:maxLines="1"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:enabled="false"
+                        android:text="Stop"
+                        app:backgroundTint="#3A2323"
+                        app:strokeColor="#7A3B3B"
+                        style="@style/Widget.Material3.Button.OutlinedButton" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/copyButton"
+                        android:contentDescription="Copy address"
+                        android:maxLines="1"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:text="📋 Copy address"
+                        style="@style/Widget.Material3.Button.TextButton" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/shareButton"
+                        android:contentDescription="Share address"
+                        android:maxLines="1"
+                        android:minHeight="52dp"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="📤 Share"
+                        style="@style/Widget.Material3.Button.TextButton" />
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/claimButton"
+                    android:maxLines="1"
+                    android:minHeight="56dp"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:enabled="true"
+                    android:text="🔗 Connect free"
+                    style="@style/Widget.Material3.Button.OutlinedButton" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/easySavesButton"
+                        android:contentDescription="Saves, save or load your world"
+                    android:maxLines="1"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:minHeight="56dp"
+                    android:text="🎮 Saves — save / load your world"
+                    style="@style/Widget.Material3.Button.OutlinedButton" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/easyButton"
+                android:maxLines="1"
+                android:minHeight="56dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="😊 Easy setup" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/advancedButton"
+                android:maxLines="1"
+                android:minHeight="56dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="⚙ Advanced"
+                style="@style/Widget.Material3.Button.OutlinedButton" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/easyHintText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:text="Pick a name and version, press Play. Then tap Connect free once and sign in free — friends anywhere can join. Simple survival, everything automatic."
+            android:textColor="#9FB3A8"
+            android:textSize="14sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Server name"
+            android:textColor="#D7E4DC"
+            android:textStyle="bold" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/nameInput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="My Server"
+                android:inputType="text"
+                android:maxLength="32"
+                android:text="PatatasMC" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:id="@+id/versionLabel"
+            android:text="Minecraft version"
+            android:textColor="#D7E4DC"
+            android:textStyle="bold" />
+
+        <Spinner
+            android:id="@+id/versionSpinner"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginBottom="6dp" />
+
+        <TextView
+            android:id="@+id/versionStatusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:text="Loading all Leaf versions…"
+            android:textColor="#9FB3A8"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:id="@+id/advancedContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+        <TextView
+            android:id="@+id/liveStatsText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:background="#102018"
+            android:fontFamily="monospace"
+            android:lineSpacingMultiplier="1.3"
+            android:padding="14dp"
+            android:text="● Live — server stopped"
+            android:textColor="#B7F0C8"
+            android:textSize="14sp" />
+
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="SERVER SOFTWARE"
+            android:textColor="#4ADE80"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Leaf = plugins · Fabric/NeoForge = mods &amp; modpacks · Pumpkin = Rust"
+            android:textColor="#7E9286"
+            android:textSize="13sp" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Engine"
+            android:textColor="#D7E4DC"
+            android:textStyle="bold" />
+
+        <Spinner
+            android:id="@+id/engineSpinner"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginBottom="10dp" />
+
+        <TextView
+            android:id="@+id/ramLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="RAM"
+            android:textColor="#D7E4DC"
+            android:textStyle="bold" />
+
+        <SeekBar
+            android:minHeight="48dp"
+            android:id="@+id/ramSeek"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <TextView
+            android:id="@+id/ramWarningText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text=""
+            android:textColor="#FFC857"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/coresLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="CPU cores"
+            android:textColor="#D7E4DC"
+            android:textStyle="bold" />
+
+        <SeekBar
+            android:minHeight="48dp"
+            android:id="@+id/coresSeek"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="CHUNKS — VIEW / SIMULATION / PRELOAD"
+            android:textColor="#4ADE80"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="How far players see and how far mobs/farms tick. Applies on next start. Phone sweet spot: view 6, simulation 3."
+            android:textColor="#7E9286"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/viewDistanceLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="View / render distance"
+            android:textColor="#D7E4DC"
+            android:textStyle="bold" />
+
+        <SeekBar
+            android:minHeight="48dp"
+            android:id="@+id/viewDistanceSeek"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="30" />
+
+        <TextView
+            android:id="@+id/simulationDistanceLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Simulation distance"
+            android:textColor="#D7E4DC"
+            android:textStyle="bold" />
+
+        <SeekBar
+            android:minHeight="48dp"
+            android:id="@+id/simulationDistanceSeek"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="30" />
+
+        <TextView
+            android:id="@+id/distanceWarningText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text=""
+            android:textColor="#FFC857"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/chunkyRadiusLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Chunky preload radius"
+            android:textColor="#D7E4DC"
+            android:textStyle="bold" />
+
+        <SeekBar
+            android:minHeight="48dp"
+            android:id="@+id/chunkyRadiusSeek"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="49" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/chunkyButton"
+            android:maxLines="2"
+            android:minHeight="52dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="8dp"
+            android:text="⛏ Pre-generate chunks with Chunky (less lag exploring)"
+            style="@style/Widget.Material3.Button.OutlinedButton" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="BOOSTS"
+            android:textColor="#4ADE80"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/boostsHintText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:text="Leaf performance presets, applied on every start. Turn any off if a farm/plugin misbehaves."
+            android:textColor="#7E9286"
+            android:textSize="13sp" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostAutoTpsSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ Auto TPS view — low TPS lowers view distance (next start)"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostEntitiesSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ Entity boost — activation/merge/armor-stand tuning"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostRedstoneSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ Redstone boost — Alternate Current engine (technical circuits may differ)"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostHoppersSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ Hopper boost — cooldown, no move-event, slower checks"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostVillagersSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ Villager boost — inactive villagers stop ticking (DAB)"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostAntiXrayOffSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ Anti-xray OFF — faster chunks (uncheck = anti-xray ON, ore protection)"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostExplosionsSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ Explosion boost — cached lookups + TNT cap"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostAutosaveSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ Autosave/lighting async — gentler save, async chunk writes"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostNetworkSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ Network compression — threshold 128, less bandwidth"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostFerriteSwitch"
+            android:visibility="gone"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ FerriteCore — less RAM (Fabric/NeoForge only, not Leaf)"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostLithiumSwitch"
+            android:visibility="gone"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ Lithium — faster tick/AI/physics (Fabric/NeoForge only, not Leaf)"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostKryptonSwitch"
+            android:visibility="gone"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ Krypton — faster networking (Fabric only, not Leaf/NeoForge)"
+            android:textColor="#D7E4DC" />
+
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="PLAY TOGETHER"
+            android:textColor="#4ADE80"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Bedrock phones, public address, voice chat, live map"
+            android:textColor="#7E9286"
+            android:textSize="13sp" />
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/bedrockSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="Bedrock phone/Windows join too (Geyser + Floodgate)"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/tunnelSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="Free public address (Playit.gg tunnel)"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/crackedSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            android:text="Offline / cracked mode (less safe)"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/whitelistSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            android:text="Whitelist — only invited friends can join"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/autoRestartSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="Auto-restart if the server crashes"
+            android:textColor="#D7E4DC" />
+
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/voiceSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            android:text="🎙 Simple Voice Chat — talk in game (UDP 24454)"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/squaremapSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            android:text="🗺 squaremap — live world map in browser"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/dashboardSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            android:text="🌐 Web dashboard — manage from browser (same Wi-Fi)"
+            android:textColor="#D7E4DC" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/autoSleepSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            android:text="💤 Auto-sleep after 15 empty minutes — wakes on join"
+            android:textColor="#D7E4DC" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="PORT FORWARDING (NO TUNNEL)"
+            android:textColor="#4ADE80"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Friends join your home public IP. Router must forward Java 25565 TCP and Bedrock 19132 UDP to this phone."
+            android:textColor="#7E9286"
+            android:textSize="13sp" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/portForwardSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            android:text="Port-forwarding mode — no Playit tunnel, use my router"
+            android:textColor="#D7E4DC" />
+
+        <TextView
+            android:id="@+id/portForwardText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="#102018"
+            android:padding="12dp"
+            android:text="Checking this phone's LAN IP…"
+            android:textColor="#B7F0C8"
+            android:textIsSelectable="true"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/copyJavaButton"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textSize="13sp"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="Copy Java IP:25565"
+                style="@style/Widget.Material3.Button.OutlinedButton" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/copyBedrockButton"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textSize="13sp"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Copy Bedrock IP:19132"
+                style="@style/Widget.Material3.Button.OutlinedButton" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/upnpButton"
+            android:maxLines="2"
+            android:minHeight="52dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="🔓 Open ports on router automatically (UPnP)"
+            style="@style/Widget.Material3.Button.OutlinedButton" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/publicIpButton"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textSize="13sp"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="Show my public IP"
+                style="@style/Widget.Material3.Button.TextButton" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/upnpRemoveButton"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textSize="13sp"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Remove UPnP ports"
+                style="@style/Widget.Material3.Button.TextButton" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/dashboardButton"
+            android:maxLines="2"
+            android:minHeight="52dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Open web dashboard link"
+            style="@style/Widget.Material3.Button.OutlinedButton" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="WORLD, SAVES &amp; FILES"
+            android:textColor="#4ADE80"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Your world is saved on this phone and reused. Save slots work like videogame saves."
+            android:textColor="#7E9286"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/backupButton"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textSize="14sp"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="Backups"
+                style="@style/Widget.Material3.Button.OutlinedButton" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/filesButton"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textSize="14sp"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="Files"
+                style="@style/Widget.Material3.Button.OutlinedButton" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/playersButton"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textSize="14sp"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Players"
+                style="@style/Widget.Material3.Button.OutlinedButton" />
+        </LinearLayout>
+
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/saveSlotsButton"
+            android:maxLines="2"
+            android:minHeight="52dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="🎮 Save slots — save / load / rename / delete"
+            style="@style/Widget.Material3.Button.OutlinedButton" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Videogame-style saves of this world. Loading a slot backs up the current world first."
+            android:textColor="#7E9286"
+            android:textSize="13sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/importWorldButton"
+            android:maxLines="2"
+            android:minHeight="52dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="🌍 Import world / map (zip or folder)"
+            style="@style/Widget.Material3.Button.OutlinedButton" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Your saved world or adventure map from this phone — region, datapacks, playerdata kept. Current world is backed up first."
+            android:textColor="#7E9286"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="PLUGINS, MODS &amp; MODPACKS"
+            android:textColor="#4ADE80"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Pick from the list, or search any name on Modrinth. Installed on next start."
+            android:textColor="#7E9286"
+            android:textSize="13sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/pluginsButton"
+            android:maxLines="2"
+            android:minHeight="52dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Plugins — incl. Chunky, pick any"
+            style="@style/Widget.Material3.Button.OutlinedButton" />
+
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/modsButton"
+            android:maxLines="2"
+            android:minHeight="52dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Mods — Fabric / NeoForge, pick any"
+            style="@style/Widget.Material3.Button.OutlinedButton" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/modpackButton"
+            android:maxLines="2"
+            android:minHeight="52dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="📦 Search modpacks (Modrinth) &amp; install"
+            style="@style/Widget.Material3.Button.OutlinedButton" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Search any plugin / mod / modpack (Modrinth)"
+            android:textColor="#D7E4DC"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/pluginSearchInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Type a name, e.g. Chunky, Lithium, voice chat…"
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#7E9286" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/pluginSearchButton"
+            android:maxLines="2"
+            android:minHeight="52dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="🔎 Search &amp; install (matches your engine)"
+            style="@style/Widget.Material3.Button.OutlinedButton" />
+
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="CONSOLE"
+            android:textColor="#4ADE80"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="Live output · drag the green scrollbar · slide sideways for long lines"
+            android:textColor="#7E9286"
+            android:textSize="13sp" />
+        <CheckBox
+            android:id="@+id/autoScrollCheck"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="Auto-scroll logs"
+            android:textColor="#D7E4DC" />
+
+        <!-- Logs: slide sideways for long lines (HorizontalScrollView),
+             drag the fat scrollbar on the right edge up/down for old
+             logs. Android's built-in ScrollView scrollbar is not
+             draggable, so the thumb/track below are wired in code. -->
+        <FrameLayout
+            android:id="@+id/consoleFrame"
+            android:layout_width="match_parent"
+            android:layout_height="280dp"
+            android:layout_marginTop="6dp"
+            android:background="#0A0F0C">
+
+            <ScrollView
+                android:id="@+id/consoleScroll"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="28dp"
+                android:scrollbars="none">
+
+                <HorizontalScrollView
+                    android:id="@+id/consoleHScroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:scrollbars="horizontal">
+
+                    <TextView
+                        android:id="@+id/consoleText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:minWidth="320dp"
+                        android:padding="10dp"
+                        android:focusable="false"
+                        android:focusableInTouchMode="false"
+                        android:textColor="#B9D6C2"
+                        android:textIsSelectable="false"
+                        android:textSize="13sp" />
+                </HorizontalScrollView>
+            </ScrollView>
+
+            <View
+                android:id="@+id/consoleScrollbarTrack"
+                android:layout_width="28dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="end"
+                android:background="#16211B" />
+
+            <View
+                android:id="@+id/consoleScrollbarThumb"
+                android:layout_width="28dp"
+                android:layout_height="64dp"
+                android:layout_gravity="end|top"
+                android:background="#2E7D4F" />
+
+            <!-- Shown only while the user has scrolled up to read old
+                 logs: new lines then never yank the view to the bottom,
+                 this button jumps back down and resumes auto-scroll. -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/jumpToBottomButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|center_horizontal"
+                android:layout_marginEnd="28dp"
+                android:layout_marginBottom="10dp"
+                android:maxLines="1"
+                android:text="↓ Jump to bottom"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <EditText
+            android:id="@+id/commandInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="Server command, e.g. say hello"
+            android:imeOptions="actionSend"
+            android:inputType="text"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#7E9286" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/feedbackButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="💬 Feedback / report a problem"
+            style="@style/Widget.Material3.Button.TextButton" />
+
+        <TextView
+            android:id="@+id/footerText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:lineSpacingMultiplier="1.3"
+            android:text="No account needed — everything stays on this phone. Keep it charging. First start downloads the server, Java and tunnel (about 150 MB; Pumpkin about 225 MB). Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."
+            android:textColor="#7E9286"
+            android:textSize="13sp" />
+    </LinearLayout>
+</ScrollView>

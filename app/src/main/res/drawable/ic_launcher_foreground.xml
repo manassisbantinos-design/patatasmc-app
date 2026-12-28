@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original PatatasMC mark: a chunky potato-block (isometric cube,
+     grass-green top, warm potato sides with spots) + sprout leaf.
+     No Minecraft/Anvil assets. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- sprout -->
+    <path android:fillColor="#7CFC9A"
+        android:pathData="M54,26 C50,14 40,10 32,12 C34,22 42,28 54,26 Z"/>
+    <path android:fillColor="#3DDC74"
+        android:pathData="M54,26 C58,13 68,9 77,11 C75,22 66,28 54,26 Z"/>
+    <path android:fillColor="#1B7A43"
+        android:pathData="M52,30 h4 v-6 h-4 z"/>
+    <!-- cube: left potato side -->
+    <path android:fillColor="#D9A45B"
+        android:pathData="M54,30 L88,47 L88,80 L54,97 L20,80 L20,47 Z"/>
+    <!-- right side darker -->
+    <path android:fillColor="#B97F35"
+        android:pathData="M54,30 L88,47 L88,80 L54,97 Z"/>
+    <!-- top grass -->
+    <path android:fillColor="#34D399"
+        android:pathData="M54,30 L88,47 L54,64 L20,47 Z"/>
+    <path android:fillColor="#6EE7A8"
+        android:pathData="M54,30 L88,47 L54,64 Z"/>
+    <!-- potato spots left -->
+    <path android:fillColor="#A96F28"
+        android:pathData="M33,62 a3.4,2.6 0 1,0 0.1,0 Z"/>
+    <path android:fillColor="#A96F28"
+        android:pathData="M44,78 a3,2.3 0 1,0 0.1,0 Z"/>
+    <path android:fillColor="#A96F28"
+        android:pathData="M29,76 a2.4,1.9 0 1,0 0.1,0 Z"/>
+    <!-- spots right -->
+    <path android:fillColor="#8A5A1D"
+        android:pathData="M68,66 a3.2,2.5 0 1,0 0.1,0 Z"/>
+    <path android:fillColor="#8A5A1D"
+        android:pathData="M76,80 a2.6,2 0 1,0 0.1,0 Z"/>
+    <!-- bold outline accents -->
+    <path android:strokeColor="#062B18" android:strokeWidth="3"
+        android:fillColor="#00000000" android:strokeLineJoin="round"
+        android:pathData="M54,30 L88,47 L88,80 L54,97 L20,80 L20,47 Z"/>
+    <path android:strokeColor="#062B18" android:strokeWidth="2.4"
+        android:fillColor="#00000000"
+        android:pathData="M20,47 L54,64 L88,47 M54,64 L54,97"/>
+</vector>
