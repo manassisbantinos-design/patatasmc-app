@@ -1171,10 +1171,21 @@ object ServerEngine {
 
     fun sendCommand(command: String) {
         val writer = serverStdin ?: throw IllegalStateException("Server is not running")
-        writer.write(command.trim())
+        // One command per send: an embedded CR/LF (pasted text in
+        // the console field, dashboard POST, or a level-name with
+        // a newline smuggled into the Chunky line) would otherwise
+        // run every extra line as its own console command. Keep
+        // only the first non-blank line and say so in the log.
+        val lines = command.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val single = lines.firstOrNull()
+            ?: throw IllegalArgumentException("Empty command")
+        writer.write(single)
         writer.newLine()
         writer.flush()
-        log("> $command")
+        log("> $single")
+        if (lines.size > 1)
+            log("[PatatasMC] Ignored ${lines.size - 1} extra line(s): " +
+                "one console command at a time.")
     }
 
     /**
