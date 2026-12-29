@@ -158,7 +158,13 @@ object SaveSlots {
         File(Paths.root(context), "saves").apply { mkdirs() }
 
     private fun slotDir(context: Context, id: String): File {
-        require(ID_OK.matches(id)) { "Bad save slot id" }
+        // ID_OK alone matches "." and ".." (dots are in the class),
+        // which would point slotDir at the saves folder or its
+        // parent. Generated ids are always "slot-<stamp>", so a
+        // leading dot is never legitimate.
+        require(ID_OK.matches(id) && !id.startsWith(".")) {
+            "Bad save slot id"
+        }
         return File(savesDir(context), id)
     }
 

@@ -128,10 +128,16 @@ data class DeviceInfo(
     /**
      * Easy mode automatic heap: 75% of currently free (maximum) RAM,
      * no slider for kids. Test phone 1597 MB free -> 1197 MB.
-     * The remaining 25% stays for Android/JVM overhead.
+     * The remaining 25% stays for Android/JVM overhead. Never floored
+     * up to the slider minimum: at 600 MB free the old floor gave a
+     * 512 MB heap (85% of free, 88 MB left for Android + JVM native
+     * memory) and at 400 MB free it gave ALL 400 MB, so Android's
+     * low-memory killer took the server (or the UI) instead of the
+     * heap simply being small. A small heap that starts beats a
+     * big promise the phone cannot keep; Advanced keeps the slider.
      */
     val easyServerRamMb: Int
-        get() = (availRamMb * 3 / 4).toInt().coerceAtLeast(minServerRamMb)
+        get() = (availRamMb * 3 / 4).toInt().coerceAtLeast(1)
 
     /**
      * Easy mode automatic cores: all but one core (8 -> 7, 4 -> 3).
