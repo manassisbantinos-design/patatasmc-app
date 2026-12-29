@@ -111,6 +111,44 @@ object Installer {
                 "cleanly; downloading a fresh copy…")
         }
 
+        // Bundled Patatas Java (verified CI build in APK assets):
+        // preferred over any download for its version, so the fork
+        // is what actually boots even before the repo publishes a
+        // release the app could download. Sha256-pinned; on any
+        // failure fall through to Patatas repo, then stock.
+        if (javaVersion == PatatasFork.BUNDLED_JAVA_VERSION) {
+            try {
+                val archive = File(Paths.downloadsDir(context),
+                    PatatasFork.BUNDLED_JAVA_NAME)
+                if (!sha256Ok(archive, PatatasFork.BUNDLED_JAVA_SHA256) ||
+                    archive.length() != PatatasFork.BUNDLED_JAVA_SIZE) {
+                    log("[PatatasMC] Installing bundled Patatas Java " +
+                        "$javaVersion (no download)…")
+                    copyBundledAsset(context,
+                        PatatasFork.BUNDLED_JAVA_ASSET, archive,
+                        PatatasFork.BUNDLED_JAVA_SHA256,
+                        PatatasFork.BUNDLED_JAVA_SIZE)
+                }
+                javaMarker.delete()
+                extractTarXz(archive, dir)
+                val java = findJava(dir)?.takeIf { runtimeComplete(it) }
+                    ?: throw IllegalStateException(
+                        "bundled Patatas Java extract incomplete")
+                fixRuntimePermissions(dir)
+                AtomicFiles.writeText(javaMarker,
+                    "$javaVersion|${PatatasFork.BUNDLED_JAVA_NAME}|" +
+                        "${PatatasFork.BUNDLED_JAVA_SIZE}|" +
+                        "${PatatasFork.BUNDLED_JAVA_SHA256}|" +
+                        PatatasFork.JAVA_REPO)
+                log("[PatatasMC] Patatas Java $javaVersion ready " +
+                    "(bundled, saved; reused on later starts)")
+                return java
+            } catch (e: Exception) {
+                log("[PatatasMC] Bundled Patatas Java failed " +
+                    "(${e.message}); trying download…")
+            }
+        }
+
         log("[PatatasMC] Downloading Java $javaVersion for Android ARM64 (one time)…")
         val javaSources = buildList {
             if (PatatasFork.javaEnabled)
@@ -245,6 +283,31 @@ object Installer {
         } catch (_: Exception) { false }
     }
 
+    /** Copy a bundled APK asset to [dest] via a .part file, then
+     *  verify pinned size+sha256 before the rename into place. */
+    private fun copyBundledAsset(
+        context: Context, asset: String, dest: File,
+        sha256: String, size: Long
+    ) {
+        dest.parentFile?.mkdirs()
+        val part = File(dest.parentFile, dest.name + ".part")
+        context.assets.open(asset).use { input ->
+            part.outputStream().buffered().use { input.copyTo(it) }
+        }
+        if (part.length() != size || !sha256Ok(part, sha256)) {
+            part.delete()
+            throw IllegalStateException(
+                "bundled $asset failed size/sha256 verification")
+        }
+        if (dest.exists() && !dest.delete()) {
+            part.delete()
+            throw IllegalStateException("cannot replace ${dest.name}")
+        }
+        if (!part.renameTo(dest)) {
+            part.copyTo(dest, overwrite = true); part.delete()
+        }
+    }
+
     fun javaHomeOf(javaExe: File): File = javaExe.parentFile!!.parentFile!!
 
     fun fixRuntimePermissions(dir: File) {
@@ -346,6 +409,54 @@ object Installer {
                 log("[PatatasMC] Using cached Leaf ${parts[1]} " +
                     "for Minecraft $mcVersion (no download)")
                 return cached
+            }
+        }
+        // Bundled Patatas Leaf (verified CI paperclip jar in APK
+        // assets): preferred over any download for its Minecraft
+        // version, sha256-pinned, marker source = Patatas repo so
+        // a cached stock jar is replaced, never silently kept.
+        if (mcVersion == PatatasFork.BUNDLED_LEAF_MC) {
+            try {
+                // Archive the outgoing version's jar first (same
+                // no-re-download promise as the download path).
+                if (markerParts.size >= 4 &&
+                    markerParts[0] != mcVersion && isValidJar(jar)) {
+                    val archived = File(leafCacheDir(context),
+                        "${markerParts[0]}-${markerParts[1]}")
+                    if (!archived.isFile && jar.renameTo(archived)) {
+                        index[markerParts[0]] = markerParts
+                        saveLeafCacheIndex(context, index)
+                    }
+                }
+                log("[PatatasMC] Installing bundled Patatas Leaf " +
+                    "$mcVersion (no download)…")
+                val tmp = File(Paths.serverDir(context),
+                    "server.jar.patatas-part")
+                copyBundledAsset(context,
+                    PatatasFork.BUNDLED_LEAF_ASSET, tmp,
+                    PatatasFork.BUNDLED_LEAF_SHA256,
+                    PatatasFork.BUNDLED_LEAF_SIZE)
+                if (!isValidJar(tmp)) {
+                    tmp.delete()
+                    throw IllegalStateException(
+                        "bundled Patatas Leaf jar invalid")
+                }
+                if (jar.exists() && !jar.delete())
+                    throw IllegalStateException(
+                        "cannot replace cached server.jar")
+                if (!tmp.renameTo(jar)) {
+                    tmp.copyTo(jar, overwrite = true); tmp.delete()
+                }
+                AtomicFiles.writeText(marker,
+                    "$mcVersion|${PatatasFork.BUNDLED_LEAF_NAME}|" +
+                        "${PatatasFork.BUNDLED_LEAF_SIZE}|" +
+                        "${PatatasFork.BUNDLED_LEAF_SHA256}|" +
+                        PatatasFork.LEAF_REPO)
+                log("[PatatasMC] Patatas Leaf $mcVersion ready (bundled)")
+                return jar
+            } catch (e: Exception) {
+                log("[PatatasMC] Bundled Patatas Leaf failed " +
+                    "(${e.message}); trying download…")
             }
         }
         val build = try {

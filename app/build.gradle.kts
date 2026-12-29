@@ -17,12 +17,19 @@ android {
         // Play Store requires a recent targetSdk, so a Play build would
         // need the jniLibs launcher route only; see docs/ARM64.md.
         targetSdk = 28
-        versionCode = 30
-        versionName = "0.3.3"
+        versionCode = 32
+        versionName = "0.3.5"
         // ARM64 first: every supported phone runs the same native server stack.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
+    signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -35,6 +42,10 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { viewBinding = true }
+    androidResources {
+        // Bundled Patatas Java/Leaf are already compressed; store raw.
+        noCompress += listOf("xz")
+    }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         // Extract jniLibs .so launchers to nativeLibraryDir (executable
