@@ -231,11 +231,29 @@ object PortForward {
         return locations.distinct()
     }
 
+    private fun readCapped(input: java.io.InputStream, maxChars: Int): String {
+        val sb = StringBuilder()
+        input.bufferedReader().use { reader ->
+            val buf = CharArray(8192)
+            while (true) {
+                val n = reader.read(buf)
+                if (n < 0) break
+                if (sb.length + n > maxChars) {
+                    throw IllegalStateException("UPnP response too large")
+                }
+                sb.append(buf, 0, n)
+            }
+        }
+        return sb.toString()
+    }
+
     private fun parseIgdDescription(location: String): Igd? {
         val conn = URL(location).openConnection() as HttpURLConnection
         conn.connectTimeout = 5_000
         conn.readTimeout = 5_000
-        val xml = conn.inputStream.bufferedReader().readText()
+        // Bounded: a hostile/broken LAN device answering SSDP could
+        // otherwise stream unbounded XML into RAM next to the server.
+        val xml = readCapped(conn.inputStream, 256 * 1024)
         conn.disconnect()
         // Prefer WANIPConnection, accept WANPPPConnection.
         for (service in listOf("WANIPConnection", "WANPPPConnection")) {
@@ -254,6 +272,14 @@ object PortForward {
                 urlBase != null -> URL(URL(urlBase), control).toString()
                 else -> URL(URL(location), control).toString()
             }
+            // Control URL must stay on the discovered device: a
+            // spoofed description pointing SOAP at another LAN host
+            // would make the phone POST port mappings to it.
+            val controlHost = try { URL(absolute).host } catch (_: Exception) { null }
+            val deviceHost = try { URL(location).host } catch (_: Exception) { null }
+            if (controlHost.isNullOrBlank() || deviceHost.isNullOrBlank() ||
+                !controlHost.equals(deviceHost, ignoreCase = true)
+            ) continue
             return Igd(absolute, type)
         }
         return null
@@ -277,7 +303,7 @@ object PortForward {
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val text = try {
-            stream?.bufferedReader()?.readText() ?: ""
+            stream?.let { readCapped(it, 64 * 1024) } ?: ""
         } catch (_: Exception) { "" }
         conn.disconnect()
         return code to text

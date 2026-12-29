@@ -59,17 +59,58 @@ object Net {
         url: String,
         headers: Map<String, String> = emptyMap()
     ): HttpURLConnection {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.setRequestProperty("User-Agent", UA)
-        conn.setRequestProperty("Accept", "application/json")
-        // Identity only: a transparent gzip body would make byte counts,
-        // Range resume and checksums disagree with the published file.
-        conn.setRequestProperty("Accept-Encoding", "identity")
-        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-        conn.connectTimeout = 20_000
-        conn.readTimeout = 60_000
-        conn.instanceFollowRedirects = true
-        val code = conn.responseCode
+        // Manual redirects, https only: HttpURLConnection auto-follow
+        // happily downgrades https -> http, and several downloads have
+        // no checksum (Geyser/Fabric "latest"), so a downgraded hop
+        // would be undetectable MITM. Cap the chain, resolve relative
+        // Location against the current URL, and re-apply headers
+        // (incl. Range) on every hop -- auto-follow drops them, which
+        // silently turned resumes into full re-downloads.
+        var current = URL(url)
+        var redirects = 0
+        while (true) {
+            if (!current.protocol.equals("https", ignoreCase = true)) {
+                throw IllegalStateException(
+                    "Refusing non-https download URL: $current"
+                )
+            }
+            val conn = current.openConnection() as HttpURLConnection
+            conn.setRequestProperty("User-Agent", UA)
+            conn.setRequestProperty("Accept", "application/json")
+            // Identity only: a transparent gzip body would make byte
+            // counts, Range resume and checksums disagree with the
+            // published file.
+            conn.setRequestProperty("Accept-Encoding", "identity")
+            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            conn.connectTimeout = 20_000
+            conn.readTimeout = 60_000
+            conn.instanceFollowRedirects = false
+            val code = conn.responseCode
+            if (code in intArrayOf(301, 302, 303, 307, 308)) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank()) {
+                    throw IllegalStateException(
+                        "HTTP $code without Location for $current"
+                    )
+                }
+                if (++redirects > 5) {
+                    throw IllegalStateException(
+                        "Too many redirects (>5) for $url"
+                    )
+                }
+                current = URL(current, location)
+                continue
+            }
+            return finishOpen(conn, code, url)
+        }
+    }
+
+    private fun finishOpen(
+        conn: HttpURLConnection,
+        code: Int,
+        url: String
+    ): HttpURLConnection {
         if (code !in 200..299 && code != 416) {
             val hint = try {
                 // Only a 160-char hint is kept; never slurp a whole
