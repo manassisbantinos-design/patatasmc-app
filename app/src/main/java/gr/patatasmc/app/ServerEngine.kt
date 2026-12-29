@@ -620,6 +620,7 @@ object ServerEngine {
             // TO BIND. Wait briefly for a dying process, then fail
             // once with the real reason instead of looping routes.
             checkJavaPortFree()
+            if (config.bedrock && config.engine != Engine.PUMPKIN) warnBedrockPortHeld()
             log("Starting ${config.engine.name} server (${config.ramMb} MB RAM, ${config.cores} cores)…")
             startedAtMs = System.currentTimeMillis()
             ready = false
@@ -2727,6 +2728,27 @@ object ServerEngine {
                 }
                 Thread.sleep(500)
             }
+        }
+    }
+
+    /**
+     * Non-fatal Bedrock preflight: Geyser failing to bind UDP 19132
+     * does not stop the Java server (by design), but without this the
+     * only sign is Bedrock players silently unable to join. Warn in
+     * the log once; never block Start. A free bind is closed at once
+     * so Geyser can take the port itself.
+     */
+    private fun warnBedrockPortHeld() {
+        try {
+            java.net.DatagramSocket(null).use { socket ->
+                socket.reuseAddress = false
+                socket.bind(java.net.InetSocketAddress(19132))
+            }
+        } catch (e: Exception) {
+            log("[PatatasMC] Warning: UDP 19132 is already in use " +
+                "(${e.message}) -- Bedrock/Geyser may not accept " +
+                "players until the other app/server using it stops. " +
+                "Java on 25565 is unaffected.")
         }
     }
 
