@@ -1018,14 +1018,38 @@ object Installer {
         }
         val serverDir = Paths.serverDir(context)
         var indexJson: String? = null
+        // Zip-bomb caps (same idea as WorldImport): a hostile or
+        // corrupt pack must not fill the phone / OOM the app via
+        // an unbounded index read or overrides extraction. Real
+        // packs: index is KBs, overrides are configs (MBs).
+        val maxIndexBytes = 16L * 1024 * 1024
+        val maxOverrideEntries = 20_000
+        val maxOverrideBytes = 2L * 1024 * 1024 * 1024
         java.util.zip.ZipFile(pack).use { zip ->
-            zip.getEntry("modrinth.index.json")?.let {
-                indexJson = zip.getInputStream(it).bufferedReader().readText()
+            zip.getEntry("modrinth.index.json")?.let { entry ->
+                if (entry.size > maxIndexBytes)
+                    throw IllegalStateException("Bad modpack: index too large")
+                val bytes = zip.getInputStream(entry).use { input ->
+                    val buf = java.io.ByteArrayOutputStream()
+                    val chunk = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(chunk)
+                        if (n < 0) break
+                        if (buf.size() + n > maxIndexBytes)
+                            throw IllegalStateException(
+                                "Bad modpack: index too large")
+                        buf.write(chunk, 0, n)
+                    }
+                    buf.toByteArray()
+                }
+                indexJson = String(bytes, Charsets.UTF_8)
             }
             // Overrides only on a genuinely new pack install:
             // re-applying them on every re-entry would overwrite
             // the user's config/world edits with pack defaults.
             val entries = if (alreadyInstalled) null else zip.entries()
+            var overrideEntries = 0
+            var overrideBytes = 0L
             while (entries != null && entries.hasMoreElements()) {
                 val e = entries.nextElement()
                 val rel = when {
@@ -1036,18 +1060,39 @@ object Installer {
                     else -> continue
                 }
                 if (rel.isBlank() || e.isDirectory) continue
+                if (++overrideEntries > maxOverrideEntries)
+                    throw IllegalStateException(
+                        "Bad modpack: too many override files")
+                if (e.size > maxOverrideBytes - overrideBytes)
+                    throw IllegalStateException(
+                        "Bad modpack: overrides too large")
                 val out = File(serverDir, rel)
                 if (!out.canonicalPath.startsWith(
                         serverDir.canonicalPath + File.separator)) continue
                 out.parentFile?.mkdirs()
+                // Count actual bytes, not just declared e.size
+                // (a lying header must not bypass the cap).
                 zip.getInputStream(e).use { input ->
-                    out.outputStream().use { input.copyTo(it) }
+                    out.outputStream().use { output ->
+                        val chunk = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(chunk)
+                            if (n < 0) break
+                            overrideBytes += n
+                            if (overrideBytes > maxOverrideBytes)
+                                throw IllegalStateException(
+                                    "Bad modpack: overrides too large")
+                            output.write(chunk, 0, n)
+                        }
+                    }
                 }
             }
         }
         val index = org.json.JSONObject(
             indexJson ?: throw IllegalStateException("Bad modpack: no modrinth.index.json"))
         val files = index.optJSONArray("files") ?: org.json.JSONArray()
+        if (files.length() > 20_000)
+            throw IllegalStateException("Bad modpack: too many files")
         var installed = 0
         for (i in 0 until files.length()) {
             val f = files.getJSONObject(i)

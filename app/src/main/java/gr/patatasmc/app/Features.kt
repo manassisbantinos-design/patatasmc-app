@@ -24,6 +24,14 @@ object WebDashboard {
     // before any token check. A browser needs 1-2; 8 is plenty.
     // Excess is closed at accept, never queued.
     private val slots = Semaphore(8)
+    // Wrong-token throttle: after 20 failures in a minute every
+    // further wrong guess waits 1s before its 403 (slots cap at
+    // 8, so guessing slows to <=8/s). A correct token is never
+    // delayed/locked out -- the owner cannot be DoSed by a
+    // neighbour spamming bad tokens.
+    private val failLock = Any()
+    private var failWindowStart = 0L
+    private var failCount = 0
     @Volatile private var socket: ServerSocket? = null
     @Volatile private var token: String = ""
 
@@ -144,6 +152,14 @@ object WebDashboard {
                 !java.security.MessageDigest.isEqual(
                     given.toByteArray(Charsets.UTF_8),
                     token.toByteArray(Charsets.UTF_8))) {
+                val throttle = synchronized(failLock) {
+                    val now = System.currentTimeMillis()
+                    if (now - failWindowStart > 60_000) {
+                        failWindowStart = now; failCount = 0
+                    }
+                    ++failCount > 20
+                }
+                if (throttle) try { Thread.sleep(1_000) } catch (_: Exception) {}
                 respond(out, 403, "<h1>PatatasMC</h1><p>Wrong or missing token. " +
                     "Open the dashboard link from the app (Advanced).</p>")
                 return
