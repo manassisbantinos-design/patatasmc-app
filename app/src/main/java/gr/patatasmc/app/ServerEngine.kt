@@ -2114,7 +2114,15 @@ object ServerEngine {
                 else -> append(c)
             }
         }
-        set("motd", propertiesEscape(config.name))
+        // Blank/control-only or huge names: empty MOTD looks broken
+        // to kids and a pasted essay bloats every server-list ping.
+        // Strip controls (except tab, escaped above), cap 100 chars,
+        // fall back to the default name when nothing printable left.
+        val motdName = config.name
+            .filter { it == '\t' || !it.isISOControl() }
+            .trim().take(100).trim()
+            .ifBlank { "PatatasMC" }
+        set("motd", propertiesEscape(motdName))
         set("online-mode", (!config.cracked).toString())
         set("max-players", "20")
         // View/render + simulation distance from the Advanced sliders
