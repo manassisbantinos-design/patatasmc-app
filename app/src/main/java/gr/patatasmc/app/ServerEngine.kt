@@ -620,6 +620,7 @@ object ServerEngine {
             // TO BIND. Wait briefly for a dying process, then fail
             // once with the real reason instead of looping routes.
             checkJavaPortFree()
+            warnLowDisk(serverDir)
             if (config.bedrock && config.engine != Engine.PUMPKIN) warnBedrockPortHeld()
             log("Starting ${config.engine.name} server (${config.ramMb} MB RAM, ${config.cores} cores)…")
             startedAtMs = System.currentTimeMillis()
@@ -2738,6 +2739,24 @@ object ServerEngine {
      * the log once; never block Start. A free bind is closed at once
      * so Geyser can take the port itself.
      */
+    /**
+     * Non-fatal low-disk preflight: downloads/imports already check
+     * space, but a plain Start on a nearly-full phone died later
+     * mid-save with region/playerdata write errors that look like
+     * corruption. Warn once below 512 MB free; never block Start
+     * (a tiny flat world may still run fine).
+     */
+    private fun warnLowDisk(serverDir: java.io.File) {
+        try {
+            val free = serverDir.usableSpace
+            if (free in 1 until 512L * 1024 * 1024) {
+                log("[PatatasMC] Warning: only ${free / (1024 * 1024)} MB " +
+                    "free storage -- world saves/backups may fail. " +
+                    "Free space or delete old backups/logs.")
+            }
+        } catch (e: Exception) { /* preflight only, never block */ }
+    }
+
     private fun warnBedrockPortHeld() {
         try {
             java.net.DatagramSocket(null).use { socket ->
