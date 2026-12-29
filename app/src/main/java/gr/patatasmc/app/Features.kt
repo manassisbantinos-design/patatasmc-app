@@ -137,9 +137,13 @@ object WebDashboard {
             val out = client.getOutputStream()
             // Fail closed on a blank configured token: a stored ""
             // would otherwise match ?token= (empty param) and open
-            // the dashboard to anyone on the Wi-Fi.
-            if (token.isBlank() || params["token"].isNullOrBlank() ||
-                params["token"] != token) {
+            // the dashboard to anyone on the Wi-Fi. Constant-time
+            // compare so Wi-Fi timing cannot guess it byte by byte.
+            val given = params["token"].orEmpty()
+            if (token.isBlank() || given.isBlank() ||
+                !java.security.MessageDigest.isEqual(
+                    given.toByteArray(Charsets.UTF_8),
+                    token.toByteArray(Charsets.UTF_8))) {
                 respond(out, 403, "<h1>PatatasMC</h1><p>Wrong or missing token. " +
                     "Open the dashboard link from the app (Advanced).</p>")
                 return

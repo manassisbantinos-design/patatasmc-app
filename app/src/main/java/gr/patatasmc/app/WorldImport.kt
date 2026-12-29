@@ -76,6 +76,11 @@ object WorldImporter {
     private const val MAX_FILES = 200_000
     private const val MAX_DEPTH = 32
     private const val MAX_LEVEL_DAT_BYTES = 64 * 1024 * 1024
+    // Zip-bomb bound: a tiny zip can expand without limit; the
+    // free-space check alone lets it eat ~2/3 of free storage
+    // before failing. 32 GiB total is far above any phone world
+    // yet stops an endless expansion stream.
+    private const val MAX_TOTAL_BYTES = 32L * 1024 * 1024 * 1024
 
     private fun stagingRoot(context: Context): File =
         File(Paths.root(context), "import-staging")
@@ -130,6 +135,10 @@ object WorldImporter {
                                 if (n < 0) break
                                 output.write(buf, 0, n)
                                 bytes += n
+                                if (bytes > MAX_TOTAL_BYTES)
+                                    throw IllegalStateException(
+                                        "That folder is larger than " +
+                                            "32 GB. Import cancelled.")
                                 checkSpace(context, bytes)
                             }
                         }
@@ -366,6 +375,7 @@ object WorldImporter {
                         if (++files > MAX_FILES)
                             throw IllegalStateException("Too many files in that zip.")
                         out.parentFile?.mkdirs()
+                        var entryBytes = 0L
                         out.outputStream().buffered().use { output ->
                             val buf = ByteArray(64 * 1024)
                             while (true) {
@@ -373,6 +383,19 @@ object WorldImporter {
                                 if (n < 0) break
                                 output.write(buf, 0, n)
                                 bytes += n
+                                entryBytes += n
+                                // level.dat over the cap is rejected
+                                // by validation anyway; abort during
+                                // extraction instead of writing it all.
+                                if (base == "level.dat" &&
+                                    entryBytes > MAX_LEVEL_DAT_BYTES)
+                                    throw IllegalStateException(
+                                        "That zip's level.dat is implausibly " +
+                                            "large. Import cancelled.")
+                                if (bytes > MAX_TOTAL_BYTES)
+                                    throw IllegalStateException(
+                                        "That zip expands to more than " +
+                                            "32 GB. Import cancelled.")
                                 if (bytes >= nextSpaceCheck) {
                                     checkSpace(destDir, bytes)
                                     nextSpaceCheck = bytes + 16L * 1024 * 1024
