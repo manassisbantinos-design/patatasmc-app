@@ -161,10 +161,15 @@ object WebDashboard {
 
     private fun page(message: String?): String {
         val state = ServerEngine.state
+        // Redact the dashboard token if it ever lands in a log line
+        // (e.g. a pasted URL): the console card must not echo it.
         val logs = ServerEngine.recentLogs().takeLast(80)
-            .joinToString("\n") { esc(it) }
+            .joinToString("\n") {
+                esc(if (token.isBlank()) it else it.replace(token, "***"))
+            }
         return """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <title>PatatasMC dashboard</title><style>
 body{background:#0f1512;color:#d7e4dc;font-family:sans-serif;margin:16px}
 .card{background:#18211c;border:1px solid #26352c;border-radius:16px;padding:16px;margin-bottom:12px}
@@ -186,7 +191,12 @@ ${if (message != null) "<p><b>$message</b></p>" else ""}
 
     private fun respond(out: OutputStream, code: Int, html: String) {
         val bytes = html.toByteArray(Charsets.UTF_8)
+        // Token rides in ?token=, so: no-referrer stops it leaking
+        // to any external link, no-store keeps the page (and its
+        // hidden token field) out of browser caches.
         val head = "HTTP/1.1 $code OK\r\nContent-Type: text/html; charset=utf-8\r\n" +
+            "Referrer-Policy: no-referrer\r\nCache-Control: no-store\r\n" +
+            "X-Content-Type-Options: nosniff\r\n" +
             "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
         out.write(head.toByteArray())
         out.write(bytes)
