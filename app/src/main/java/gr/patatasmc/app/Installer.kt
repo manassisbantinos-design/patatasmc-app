@@ -13,8 +13,10 @@ import java.io.File
  *  - Geyser + Floodgate (download.geysermc.org v2)
  *  - Pumpkin Android ARM64 binary (GitHub releases, sha256 verified)
  *  - Playit agent Linux aarch64 (GitHub releases, sha256 verified, BSD-2-Clause)
- * Nothing is bundled in the APK, so the APK stays small and no game binaries
- * are redistributed.
+ * Since 0.3.4 the verified Patatas Java 25 + Patatas Leaf 26.1.2 CI
+ * builds are bundled in assets (sha256-pinned, see PatatasFork) and
+ * preferred; the download paths above remain the fallback for other
+ * versions. Bundled binaries are gitignored, never pushed.
  */
 object Installer {
 

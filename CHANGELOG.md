@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.3.5 — First green CI bundled APK (2026-12-30, phone-unverified)
+
+- App CI #34 (b04809c) SUCCESS: first green GitHub build of the
+  bundled APK (Patatas Java + Patatas Leaf inside), artifact
+  patatasmc-debug-apk 129 MB. Fixes that got it green: Gradle heap
+  -Xmx3g (CI OOM before) and noCompress xz/jar so the bundled Leaf
+  jar is stored, not recompressed.
+- Bundled asset hashes re-verified inside the local 0.3.5 APK
+  against PatatasFork pins: Java 89ed1859…, Leaf 99b6ff5c… — match.
+- Patatas Java CI #51 (1c8033e) and Patatas Leaf CI #62 (7f4d0ed)
+  also green. No release published; phone test still pending:
+  install over previous, keep 26.1.2, expect "Patatas Java 25
+  ready (bundled…)" + "Patatas Leaf 26.1.2 ready (bundled)".
+
+## 0.3.4 — Patatas Java + Patatas Leaf wired in (2026-12-29, phone-unverified)
+
+- PatatasFork repos enabled: app downloads Patatas Java
+  (manassisbantinos-design/patatas-java, tag jre<version>) and
+  Patatas Leaf (manassisbantinos-design/patatas-leaf, latest
+  release jar) FIRST, sha256-verified; stock OpenJDK/Leaf are
+  fallback only and cached stock bits are not reused.
+- No releases published yet (owner approval pending; CI artifacts
+  need auth), so the verified CI builds downloaded 2026-12-29 are
+  bundled in this APK and preferred: Patatas Java 25 aarch64
+  (patatas-java CI #42) + Patatas Leaf 26.1.2 paperclip
+  (patatas-leaf CI #54), sha256-pinned in PatatasFork.kt.
+  Other Java/Minecraft versions use the download path.
+- Bundled binaries are gitignored, never pushed. APK is ~130 MB
+  for this test build. Phone test pending: install over 0.3.3,
+  keep Minecraft 26.1.2 selected, expect logs "Patatas Java 25
+  ready (bundled...)" + "Patatas Leaf 26.1.2 ready (bundled)".
+
 ## 0.3.3 — Batch prep, local APK built 2026-12-29 (phone-unverified)
 
 - Staged 2026-12-29 10:09, NOT in the local 0.3.3 APK or
