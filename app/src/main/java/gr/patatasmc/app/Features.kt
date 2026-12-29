@@ -7,6 +7,7 @@ import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.util.concurrent.Semaphore
 import kotlin.concurrent.thread
 
 /**
@@ -17,6 +18,12 @@ import kotlin.concurrent.thread
  */
 object WebDashboard {
     const val PORT = 8090
+    // Cap concurrent handlers: thread-per-connection was unbounded, so
+    // any Wi-Fi device could open sockets faster than the 10s read
+    // timeout reaps them and pile up threads next to the server,
+    // before any token check. A browser needs 1-2; 8 is plenty.
+    // Excess is closed at accept, never queued.
+    private val slots = Semaphore(8)
     @Volatile private var socket: ServerSocket? = null
     @Volatile private var token: String = ""
 
@@ -32,7 +39,20 @@ object WebDashboard {
                 log("Web dashboard on this Wi-Fi: port $PORT (link in Advanced)")
                 while (!server.isClosed) {
                     val client = try { server.accept() } catch (_: Exception) { break }
-                    thread(isDaemon = true) { handle(client) }
+                    if (!slots.tryAcquire()) {
+                        try { client.close() } catch (_: Exception) {}
+                        continue
+                    }
+                    try {
+                        thread(isDaemon = true) {
+                            try { handle(client) } finally { slots.release() }
+                        }
+                    } catch (_: Throwable) {
+                        // Thread never started: give the slot back here,
+                        // the worker finally above is the only other release.
+                        slots.release()
+                        try { client.close() } catch (_: Exception) {}
+                    }
                 }
             } catch (e: Exception) {
                 log("Web dashboard failed: ${e.message}")
