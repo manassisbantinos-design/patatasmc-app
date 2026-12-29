@@ -678,8 +678,18 @@ object CpuTuning {
         return try {
             val proc = ProcessBuilder("/system/bin/taskset", "-p", mask, pid.toString())
                 .redirectErrorStream(true).start()
-            val out = proc.inputStream.bufferedReader().readText().trim()
-            val code = proc.waitFor()
+            // Bounded read + hard timeout: taskset output is one line;
+            // an unbounded readText()/waitFor() would hang server start
+            // forever if the helper wedges or spews output.
+            if (!proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                proc.destroyForcibly()
+                return "CPU affinity: taskset timed out after 5s; " +
+                    "server keeps normal scheduling."
+            }
+            val buf = ByteArray(4096)
+            val n = proc.inputStream.read(buf)
+            val out = if (n > 0) String(buf, 0, n).trim() else ""
+            val code = proc.exitValue()
             if (code == 0)
                 "CPU affinity: server pinned to big cores $desc (mask $mask)."
             else
