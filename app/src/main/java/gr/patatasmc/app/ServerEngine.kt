@@ -630,7 +630,7 @@ object ServerEngine {
             systemReportNoteShown = false
             val process = NativeExec.start(command, serverDir, env)
             serverProcess = process
-            serverStdin = process.outputStream.bufferedWriter()
+            serverStdin = process.outputStream.bufferedWriter(Charsets.UTF_8)
             pipeOutput(process, "server")
             // Boot-stall hint (never a kill): if the process is
             // alive but no Done/ready line after 5 min (normal
@@ -2081,7 +2081,13 @@ object ServerEngine {
         val props = File(serverDir, "server.properties")
         // Keep the user's world/settings on later starts; only seed once,
         // then patch the keys the GUI controls.
-        val lines = if (props.exists()) props.readLines().toMutableList() else mutableListOf()
+        // Strip a UTF-8 BOM (Windows editor / imported pack): it
+        // would hide the first key from isKey below and corrupt it
+        // for java.util.Properties, so the GUI value duplicates.
+        val lines = if (props.exists()) props.readLines()
+            .mapIndexed { i, l ->
+                if (i == 0) l.removePrefix("\uFEFF") else l
+            }.toMutableList() else mutableListOf()
         // java.util.Properties also accepts "key : value" / "key value"
         // and the LAST duplicate wins, so a hand-edited spaced line or
         // a later duplicate would silently override the GUI value set
@@ -2524,7 +2530,10 @@ object ServerEngine {
         entries: List<Pair<List<String>, String>>,
         onlyIfParentExists: Set<String> = emptySet()
     ) {
-        val lines = if (file.exists()) file.readLines().toMutableList()
+        val lines = if (file.exists()) file.readLines()
+            .mapIndexed { i, l ->
+                if (i == 0) l.removePrefix("\uFEFF") else l
+            }.toMutableList()
             else mutableListOf()
         fun indentOf(line: String) = line.takeWhile { it == ' ' }.length
         fun keyOf(line: String): String? {
@@ -2668,7 +2677,10 @@ object ServerEngine {
                     "settings:\n  timeout-time: 300\n  restart-on-crash: false\n")
                 return
             }
-            val lines = file.readLines().toMutableList()
+            val lines = file.readLines()
+                .mapIndexed { i, l ->
+                    if (i == 0) l.removePrefix("\uFEFF") else l
+                }.toMutableList()
             fun patch(key: String, value: String) {
                 val settingsIdx = lines.indexOfFirst { it.trim() == "settings:" }
                 if (settingsIdx < 0) {
