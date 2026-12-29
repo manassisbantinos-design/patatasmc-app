@@ -1318,6 +1318,17 @@ object ServerEngine {
         val socket = File(home, "playitd.sock")
         val secret = File(home, "playit.toml")
         val logFile = File(home, "playitd.log")
+        // Daemon log is never rotated by playitd itself: cap it
+        // before each start so months of restarts cannot fill the
+        // phone. Keep one .old generation for crash diagnosis;
+        // parsePlayitLogFile only ever tail-reads the live file.
+        try {
+            if (logFile.length() > 5L * 1024 * 1024) {
+                val old = File(home, "playitd.log.old")
+                old.delete()
+                if (!logFile.renameTo(old)) logFile.delete()
+            }
+        } catch (_: Exception) {}
         socket.delete() // stale socket from a killed daemon
         writePlayitResolver(context, home)
         // A provisioned secret means this agent was already claimed;
