@@ -413,7 +413,7 @@ object Prefs {
      *  the token stops other devices on the Wi-Fi opening it. */
     fun dashboardToken(context: Context): String {
         val p = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
-        p.getString("dashboardToken", null)?.let { return it }
+        p.getString("dashboardToken", null)?.takeIf { it.isNotBlank() }?.let { return it }
         val token = (1..24).map { "abcdefghjkmnpqrstuvwxyz23456789".random() }
             .joinToString("")
         p.edit().putString("dashboardToken", token).apply()

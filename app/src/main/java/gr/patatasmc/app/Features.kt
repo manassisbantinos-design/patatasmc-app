@@ -135,7 +135,11 @@ object WebDashboard {
                         URLDecoder.decode(it.drop(i + 1), "UTF-8") else null
                 }.toMap()
             val out = client.getOutputStream()
-            if (params["token"] != token) {
+            // Fail closed on a blank configured token: a stored ""
+            // would otherwise match ?token= (empty param) and open
+            // the dashboard to anyone on the Wi-Fi.
+            if (token.isBlank() || params["token"].isNullOrBlank() ||
+                params["token"] != token) {
                 respond(out, 403, "<h1>PatatasMC</h1><p>Wrong or missing token. " +
                     "Open the dashboard link from the app (Advanced).</p>")
                 return
