@@ -2,6 +2,19 @@
 
 ## 0.3.3 — Batch prep, local APK built 2026-12-29 (phone-unverified)
 
+- Staged 2026-12-29 09:37, NOT in the local 0.3.3 APK or
+  app CI #5, phone-unverified, compile NOT verified this run
+  (VM RAM ~337-376 MiB available, Gradle not attempted;
+  Python mirror 6/6 + grep/brace checks only): level.dat
+  gzip decompression in WorldImporter is now bounded at
+  64 MiB streamed. The old cap covered only the compressed
+  file, so a crafted/corrupt level.dat (gzip expands ~1000x
+  on repeated bytes) could make readBytes() allocate
+  gigabytes and OOM-kill the app during world import
+  instead of being rejected; now it throws a clear
+  "expands past 64 MB" error. Real level.dat files
+  decompress to a few MB, so valid worlds are unaffected.
+
 - Staged 2026-12-29 08:44, NOT in the 0.3.3 APK below,
   phone-unverified, compile NOT verified this run (VM RAM
   ~287-536 MiB available, Gradle not attempted; Python mirror

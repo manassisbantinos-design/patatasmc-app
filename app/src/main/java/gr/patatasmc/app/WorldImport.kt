@@ -75,6 +75,7 @@ object WorldImporter {
 
     private const val MAX_FILES = 200_000
     private const val MAX_DEPTH = 32
+    private const val MAX_LEVEL_DAT_BYTES = 64 * 1024 * 1024
 
     private fun stagingRoot(context: Context): File =
         File(Paths.root(context), "import-staging")
@@ -477,12 +478,35 @@ object WorldImporter {
     fun validateLevelDat(file: File): LevelDatInfo {
         if (!file.isFile || file.length() == 0L)
             throw IllegalStateException("level.dat is missing or empty — not a Java world.")
-        if (file.length() > 64L * 1024 * 1024)
+        if (file.length() > MAX_LEVEL_DAT_BYTES)
             throw IllegalStateException("level.dat is suspiciously large — not a Java world.")
         val raw = file.readBytes()
         val nbt = if (raw.size >= 2 && raw[0] == 0x1F.toByte() && raw[1] == 0x8B.toByte()) {
             try {
-                GZIPInputStream(ByteArrayInputStream(raw)).readBytes()
+                // Bounded decompression: the 64 MB cap above is on
+                // the compressed file, but gzip of repeated bytes
+                // expands ~1000x, so readBytes() here could try to
+                // allocate gigabytes and OOM-kill the app on a
+                // crafted/corrupt level.dat instead of rejecting
+                // it. A real level.dat decompresses to a few MB;
+                // anything past the same 64 MB limit is rejected.
+                val out = java.io.ByteArrayOutputStream()
+                GZIPInputStream(ByteArrayInputStream(raw)).use { gz ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = gz.read(buf)
+                        if (n < 0) break
+                        if (out.size() + n > MAX_LEVEL_DAT_BYTES)
+                            throw IllegalStateException(
+                                "level.dat expands past " +
+                                    "${MAX_LEVEL_DAT_BYTES / (1024 * 1024)} MB " +
+                                    "when decompressed — not a Java world.")
+                        out.write(buf, 0, n)
+                    }
+                }
+                out.toByteArray()
+            } catch (e: IllegalStateException) {
+                throw e
             } catch (e: Exception) {
                 throw IllegalStateException("level.dat is corrupt (gzip: ${e.message}).")
             }
