@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.net.wifi.WifiManager
@@ -50,6 +51,7 @@ class ServerService : Service() {
         }
     }
     @Volatile private var sawActive: Boolean = false
+    @Volatile private var lastTrimSaveMs: Long = 0L
     @Volatile private var playitOnly: Boolean = false
     /** Explicit Stop (button/notification): service must end once
      *  the engine reports STOPPED, even if a Playit claim was
@@ -136,6 +138,33 @@ class ServerService : Service() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    /** Android memory pressure: the JVM is a child process, so the
+     *  low-memory killer can take it (and unsaved chunks) with no
+     *  shutdown hook. At RUNNING_CRITICAL+ ask the running server
+     *  to flush the world now, throttled to once per 5 min so trim
+     *  storms do not spam save-all. Lower levels only log. Never
+     *  throws: sendCommand fails if stdin already closed. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return
+        ServerEngine.log("[PatatasMC] Memory trim level=$level " +
+            "(phase=${ServerEngine.state.phase}).")
+        if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) return
+        if (ServerEngine.state.phase != ServerEngine.Phase.RUNNING) return
+        val now = System.currentTimeMillis()
+        if (now - lastTrimSaveMs < 5 * 60_000L) return
+        lastTrimSaveMs = now
+        try {
+            ServerEngine.sendCommand("save-all flush")
+            ServerEngine.log("[PatatasMC] Critical memory trim: " +
+                "requested save-all flush before Android may kill " +
+                "the server process.")
+        } catch (e: Exception) {
+            ServerEngine.log("[PatatasMC] Trim save failed " +
+                "(${e.message}); server may already be stopping.")
+        }
     }
 
     override fun onDestroy() {
