@@ -48,19 +48,51 @@ object WebDashboard {
     private fun esc(s: String): String = s.replace("&", "&amp;")
         .replace("<", "&lt;").replace(">", "&gt;")
 
+    /**
+     * One HTTP head line, bounded. BufferedReader.readLine() has no
+     * length limit, and the head is read BEFORE the token check, so
+     * any device on the Wi-Fi could stream one endless line (or
+     * endless header lines) and OOM the app next to the running
+     * server without knowing the token. Real browser heads are a
+     * few hundred chars per line. Throws past [maxChars] so the
+     * caller drops the connection instead of processing the
+     * request; null only on clean EOF with nothing read, and a
+     * final unterminated line is returned like readLine() does.
+     */
+    private fun readBoundedLine(
+        reader: BufferedReader, maxChars: Int
+    ): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val c = reader.read()
+            if (c < 0) return if (sb.isEmpty()) null else sb.toString()
+            if (c == '\n'.code) {
+                if (sb.isNotEmpty() && sb[sb.length - 1] == '\r')
+                    sb.deleteCharAt(sb.length - 1)
+                return sb.toString()
+            }
+            if (sb.length >= maxChars)
+                throw IllegalStateException("HTTP head line too long")
+            sb.append(c.toChar())
+        }
+    }
+
     private fun handle(client: Socket) {
         try {
             client.soTimeout = 10_000
             val reader = BufferedReader(InputStreamReader(client.getInputStream()))
-            val requestLine = reader.readLine() ?: return
+            val requestLine = readBoundedLine(reader, 8192) ?: return
             val parts = requestLine.split(" ")
             if (parts.size < 2) return
             val method = parts[0]
             val target = parts[1]
             var contentLength = 0
+            var headers = 0
             while (true) {
-                val line = reader.readLine() ?: break
+                val line = readBoundedLine(reader, 8192) ?: break
                 if (line.isEmpty()) break
+                if (++headers > 64)
+                    throw IllegalStateException("Too many HTTP headers")
                 if (line.startsWith("Content-Length:", true))
                     contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
             }

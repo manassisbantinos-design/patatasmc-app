@@ -2,6 +2,19 @@
 
 ## 0.3.3 — Batch prep, local APK built 2026-12-29 (phone-unverified)
 
+- Staged 2026-12-29 10:09, NOT in the local 0.3.3 APK or
+  app CI #6, phone-unverified, compile NOT verified this run
+  (VM RAM ~288 MiB available, Gradle not attempted; Python
+  mirror 12/12 + grep/brace checks only): WebDashboard HTTP
+  head reading is now bounded — request line and each header
+  line max 8192 chars, max 64 headers, connection dropped
+  past that. The head was read with unbounded readLine()
+  BEFORE the token check, so any device on the Wi-Fi (no
+  token needed) could stream one endless line or endless
+  headers and OOM the app beside the running server. Real
+  browser heads are a few hundred chars per line, so normal
+  dashboard use is unaffected.
+
 - Staged 2026-12-29 09:37, NOT in the local 0.3.3 APK or
   app CI #5, phone-unverified, compile NOT verified this run
   (VM RAM ~337-376 MiB available, Gradle not attempted;
