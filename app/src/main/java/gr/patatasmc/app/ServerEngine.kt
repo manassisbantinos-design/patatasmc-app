@@ -2124,7 +2124,11 @@ object ServerEngine {
             .ifBlank { "PatatasMC" }
         set("motd", propertiesEscape(motdName))
         set("online-mode", (!config.cracked).toString())
-        set("max-players", "20")
+        // Seed only: no GUI control for max-players, so an explicit
+        // user edit in server.properties must survive restarts
+        // (default 20 on first start, phone-friendly).
+        if (lines.none { it.startsWith("max-players=") })
+            lines += "max-players=20"
         // View/render + simulation distance from the Advanced sliders
         // (defaults view 6 / simulation 3 chunks, phone-friendly).
         // The GUI is authoritative now, so both keys are written on
