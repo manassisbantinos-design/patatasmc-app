@@ -2,6 +2,36 @@
 
 ## 0.3.3 — Batch prep, local APK built 2026-12-29 (phone-unverified)
 
+- Staged 2026-12-29 08:44, NOT in the 0.3.3 APK below,
+  phone-unverified, compile NOT verified this run (VM RAM
+  ~287-536 MiB available, Gradle not attempted; Python mirror
+  9/9 + 3/3 lifecycle + grep/brace checks only): Java runtime
+  cache now requires the completion marker
+  (.patatasmc-java, version match) before trusting an
+  extracted JRE when the saved archive is still on disk. A
+  first extract interrupted by a kill/storage-full could
+  leave bin/java + libjvm + libjava present but truncated;
+  the old existence-only check accepted that corrupt runtime
+  forever and never re-extracted. Now: no marker + saved
+  archive = re-extract offline; marker is deleted before
+  every in-place extract and stamped only after a complete
+  runtime (bin/java+libjvm+libjava) is verified, in both the
+  cached-archive and download paths; legacy no-marker
+  runtimes with no saved archive are still trusted offline
+  and stamped. Fork-mismatch behaviour unchanged.
+
+- Staged 2026-12-29 07:44, NOT in the 0.3.3 APK below,
+  phone-unverified, compile NOT verified this run (VM RAM
+  ~536 MiB available, Gradle not attempted; Python mirror
+  12/12 + grep only): Net download resume now validates the
+  206 Content-Range before appending — start must equal the
+  .part offset, Content-Length must match the range, and a
+  known total must match the expected size. A mismatched
+  range (proxy bug / upstream file changed mid-download)
+  previously spliced onto the partial, undetectable for
+  no-checksum downloads (e.g. Geyser "latest"); now the
+  partial is discarded and the download restarts fresh.
+
 - Built 2026-12-29 06:44 Athens, phone-unverified: the 04:44
   and 05:44 staged changes below now compile-verified
   (`compileDebugKotlin` offline BUILD SUCCESSFUL, 1m22s) and

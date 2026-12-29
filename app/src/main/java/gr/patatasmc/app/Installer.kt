@@ -29,13 +29,34 @@ object Installer {
         // one (same package + signing key). A valid cached JRE is used
         // as-is -- no network, no re-download, no re-extract.
         val javaMarker = File(dir, ".patatasmc-java")
-        val javaMarkerSource = if (javaMarker.isFile)
-            javaMarker.readText().trim().split('|').getOrNull(4) else null
+        val markerParts = if (javaMarker.isFile)
+            javaMarker.readText().trim().split('|') else emptyList()
+        val javaMarkerSource = markerParts.getOrNull(4)
+        // The marker is written (atomically) only after a full
+        // extract, so marker+version match = extract completed.
+        // Without it, a first extract interrupted by a kill/storage
+        // full can leave bin/java + libjvm + libjava present but
+        // truncated, which the existence-only cache check below
+        // accepted forever: every start booted a corrupt JRE and
+        // never re-extracted. No marker + saved archive on disk
+        // therefore re-extracts instead of trusting the runtime.
+        // Legacy runtimes with no marker AND no saved archive are
+        // still trusted (offline-safe) and stamped below.
+        val markerValid =
+            markerParts.getOrNull(0) == javaVersion.toString()
         val javaForkMismatch = PatatasFork.javaEnabled &&
             javaMarkerSource != PatatasFork.JAVA_REPO
         if (javaForkMismatch) log("[PatatasMC] Patatas Java enabled; " +
             "cached stock Java will not be reused, downloading fork…")
-        if (!javaForkMismatch) findJava(dir)?.let { existing ->
+        val cachedArchive = if (!javaForkMismatch && !markerValid)
+            cachedJavaArchive(context, dir, javaVersion) else null
+        if (!javaForkMismatch && !markerValid && cachedArchive != null)
+            log("[PatatasMC] Java $javaVersion extract looks " +
+                "interrupted (no completion marker); re-extracting " +
+                "from the saved archive instead of booting a " +
+                "possibly truncated runtime…")
+        if (!javaForkMismatch && (markerValid || cachedArchive == null))
+            findJava(dir)?.let { existing ->
             val home = javaHomeOf(existing)
             val libjvm = findLibjvm(home)
             val libjava = listOf("lib/libjava.so", "lib/aarch64/libjava.so")
@@ -44,6 +65,13 @@ object Installer {
                 // 0.1.5: tar extraction does not preserve modes, leaving
                 // bin/java non-executable ("Permission denied" phone test).
                 if (!existing.canExecute()) fixRuntimePermissions(dir)
+                // Legacy runtime trusted without a marker (no saved
+                // archive to re-extract from): stamp it now so the
+                // next start takes the fast marker path. Empty
+                // source keeps a later Patatas Java enable a
+                // mismatch, as before.
+                if (!markerValid) AtomicFiles.writeText(
+                    javaMarker, "$javaVersion||||")
                 log("[PatatasMC] Using cached Java $javaVersion (no download)")
                 return existing
             }
@@ -55,12 +83,27 @@ object Installer {
         // with NO network. The old flow called the GitHub API first,
         // so an offline/API-failed re-entry failed (or looked like a
         // re-download) even though the archive was already on disk.
-        if (!javaForkMismatch) cachedJavaArchive(context, dir, javaVersion)?.let { archive ->
+        if (!javaForkMismatch) (cachedArchive
+            ?: cachedJavaArchive(context, dir, javaVersion))?.let { archive ->
             log("[PatatasMC] Using cached Java $javaVersion archive " +
                 "${archive.name} (no download), extracting…")
+            // Drop the completion marker before overwriting the
+            // runtime in place: if this extract is interrupted,
+            // the next start must re-extract, not trust a
+            // half-written runtime (see markerValid above).
+            javaMarker.delete()
             extractTarXz(archive, dir)
-            findJava(dir)?.let { java ->
+            findJava(dir)?.takeIf { runtimeComplete(it) }?.let { java ->
                 fixRuntimePermissions(dir)
+                // Preserve sha/source only when the old marker
+                // described this same archive; a legacy-search
+                // archive may be a different file.
+                val sameArchive =
+                    markerParts.getOrNull(1) == archive.name
+                AtomicFiles.writeText(javaMarker,
+                    "$javaVersion|${archive.name}|${archive.length()}|" +
+                        "${if (sameArchive) markerParts.getOrNull(3) ?: "" else ""}|" +
+                        (if (sameArchive) markerParts.getOrNull(4) ?: "" else ""))
                 log("[PatatasMC] Java $javaVersion ready from cache")
                 return java
             }
@@ -99,15 +142,36 @@ object Installer {
         Net.download(asset.url, archive, sha256 = asset.sha256, expectedSize = asset.size, onProgress = log)
 
         log("[PatatasMC] Extracting Java…")
+        // Same interrupted-extract guard as the cached path: no
+        // marker until the extract below completes and stamps it.
+        // (Fork mismatch is recomputed from the absent source on
+        // the next start, so deleting here cannot strand a stock
+        // runtime as "fork" or vice versa.)
+        javaMarker.delete()
         extractTarXz(archive, dir)
-        val java = findJava(dir)
-            ?: throw IllegalStateException("Java extraction finished but bin/java was not found")
+        val java = findJava(dir)?.takeIf { runtimeComplete(it) }
+            ?: throw IllegalStateException(
+                "Java extraction finished but the runtime is " +
+                    "incomplete (bin/java/libjvm/libjava); " +
+                    "no completion marker was written, so the " +
+                    "next start retries instead of booting it")
         fixRuntimePermissions(dir)
-        AtomicFiles.writeText(File(dir, ".patatasmc-java"), 
+        AtomicFiles.writeText(javaMarker,
             "$javaVersion|${asset.name}|${asset.size}|${asset.sha256 ?: ""}|$assetSource"
         )
         log("[PatatasMC] Java $javaVersion ready (saved; reused on later starts)")
         return java
+    }
+
+    /** bin/java + libjvm + libjava all present and non-empty: the
+     *  minimum an extract must produce before the completion
+     *  marker may be stamped (see ensureJava). */
+    private fun runtimeComplete(java: File): Boolean {
+        if (java.length() <= 0) return false
+        val home = javaHomeOf(java)
+        if (findLibjvm(home) == null) return false
+        return listOf("lib/libjava.so", "lib/aarch64/libjava.so")
+            .any { File(home, it).let { f -> f.isFile && f.length() > 0 } }
     }
 
     /** JRE archive already saved in downloads/, validated against

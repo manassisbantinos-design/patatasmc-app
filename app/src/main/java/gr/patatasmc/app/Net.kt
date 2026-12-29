@@ -190,9 +190,40 @@ object Net {
                                 }
                             }
                             conn.responseCode == 206 && resumeFrom > 0 -> {
-                                val total = parseContentRangeTotal(
+                                // Append ONLY if the server proves this
+                                // body starts exactly at our offset.
+                                // A 206 with a different start (proxy
+                                // bug, or the upstream file changed
+                                // between attempts) spliced onto the
+                                // .part makes a corrupt jar; with no
+                                // checksum (e.g. Geyser "latest")
+                                // nothing downstream could detect it.
+                                // Discard the partial and restart fresh
+                                // instead of appending blind.
+                                val range = parseContentRange(
                                     conn.getHeaderField("Content-Range")
-                                ) ?: expectedSize
+                                )
+                                val lengthOk = conn.contentLengthLong <= 0 ||
+                                    range == null ||
+                                    conn.contentLengthLong ==
+                                        range.end - range.start + 1
+                                if (range == null ||
+                                    range.start != resumeFrom ||
+                                    !lengthOk ||
+                                    (range.total > 0 && expectedSize > 0 &&
+                                        range.total != expectedSize)
+                                ) {
+                                    part.delete()
+                                    throw IllegalStateException(
+                                        "Resume range mismatch for " +
+                                            "${dest.name} (wanted bytes " +
+                                            "$resumeFrom-, got " +
+                                            "${conn.getHeaderField("Content-Range")}), " +
+                                            "restarting download"
+                                    )
+                                }
+                                val total = if (range.total > 0)
+                                    range.total else expectedSize
                                 streamToPart(conn, part, append = true, total, dest, onProgress)
                             }
                             else -> {
@@ -317,8 +348,24 @@ object Net {
         }
     }
 
-    private fun parseContentRangeTotal(header: String?): Long? =
-        header?.substringAfterLast('/')?.trim()?.toLongOrNull()
+    /** Parsed "bytes start-end/total" (total -1 when "*"). Null if
+     *  the header is missing/malformed or internally inconsistent
+     *  (end < start, end >= total) -- callers must not append then. */
+    private data class ContentRange(val start: Long, val end: Long, val total: Long)
+
+    private fun parseContentRange(header: String?): ContentRange? {
+        val m = header?.trim()?.let {
+            Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
+                .matchEntire(it)
+        } ?: return null
+        val start = m.groupValues[1].toLongOrNull() ?: return null
+        val end = m.groupValues[2].toLongOrNull() ?: return null
+        val total = if (m.groupValues[3] == "*") -1L
+            else m.groupValues[3].toLongOrNull() ?: return null
+        if (end < start) return null
+        if (total > 0 && end >= total) return null
+        return ContentRange(start, end, total)
+    }
 
     private fun checksumOk(file: File, sha256: String?, sha512: String?): Boolean =
         when {
