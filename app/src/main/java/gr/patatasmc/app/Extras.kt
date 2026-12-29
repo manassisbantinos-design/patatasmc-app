@@ -95,7 +95,28 @@ object BackupManager {
             throw e
         }
         log("Backup saved: ${dest.name} (${dest.length() / (1024 * 1024)} MB)")
+        pruneAutoBackups(context, log)
         return dest
+    }
+
+    /**
+     * Auto backups (before-import/restore/load-slot) accumulated
+     * forever and filled phone storage. Keep newest 5 per auto
+     * prefix; manual "world-" backups are the user's, never pruned.
+     * The just-written backup is newest, so it is never deleted.
+     */
+    fun pruneAutoBackups(context: Context, log: (String) -> Unit) {
+        val auto = listBackups(context).filter {
+            it.name.startsWith("before-")
+        }
+        auto.groupBy { it.name.substringBeforeLast("-20") }
+            .values.forEach { group ->
+                group.sortedByDescending { it.lastModified() }
+                    .drop(5).forEach { old ->
+                        if (old.delete())
+                            log("Old auto backup removed: ${old.name}")
+                    }
+            }
     }
 
     fun listBackups(context: Context): List<File> =
