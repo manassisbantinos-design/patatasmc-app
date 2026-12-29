@@ -137,9 +137,31 @@ object PortForward {
                 conn.readTimeout = 6_000
                 conn.setRequestProperty(
                     "User-Agent", "Mozilla/5.0 (compatible; PatatasMC; Android)")
-                val text = conn.inputStream.bufferedReader().readText().trim()
+                // Bounded read: the answer is one IPv4 (<=15 chars).
+                // A hostile/broken endpoint must not stream an
+                // unbounded body into the phone heap (same rule as
+                // the UPnP bounded reads below), and each octet must
+                // be 0-255 -- the old regex accepted 999.999.999.999
+                // and showed it as the public IP / CGNAT verdict.
+                val buf = ByteArray(64)
+                var n = 0
+                conn.inputStream.use { input ->
+                    // Loop: one read() may return a partial body.
+                    // A 65th byte means it is not an IPv4 answer.
+                    while (n < buf.size) {
+                        val r = input.read(buf, n, buf.size - n)
+                        if (r < 0) break
+                        n += r
+                    }
+                    if (n == buf.size && input.read() >= 0) n = 0
+                }
                 conn.disconnect()
-                if (Regex("\\d{1,3}(\\.\\d{1,3}){3}").matches(text)) return text
+                val text = if (n > 0) String(buf, 0, n).trim() else ""
+                val octets = text.split(".")
+                if (octets.size == 4 && octets.all {
+                        it.isNotEmpty() && it.all(Char::isDigit) &&
+                            (it.toIntOrNull() ?: 256) in 0..255
+                    }) return text
             } catch (_: Exception) {}
         }
         return null
