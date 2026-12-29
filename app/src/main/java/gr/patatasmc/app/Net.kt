@@ -29,9 +29,30 @@ object Net {
 
     fun getJsonArray(url: String): JSONArray = JSONArray(getText(url))
 
+    // Every getText caller is a small JSON API (Leaf versions, GitHub
+    // releases, Modrinth/Fabric search — all well under 1 MB). Cap the
+    // body so a huge/error page cannot OOM the app on a low-RAM phone
+    // next to the running server; downloads use the streaming path.
+    private const val MAX_TEXT_CHARS = 4_000_000
+
     fun getText(url: String): String {
         val conn = open(url)
-        conn.inputStream.bufferedReader().use { return it.readText() }
+        conn.inputStream.bufferedReader().use { reader ->
+            val sb = StringBuilder()
+            val buf = CharArray(8192)
+            while (true) {
+                val n = reader.read(buf)
+                if (n < 0) break
+                if (sb.length + n > MAX_TEXT_CHARS) {
+                    conn.disconnect()
+                    throw IllegalStateException(
+                        "Response too large (>${MAX_TEXT_CHARS / 1_000_000} MB) for $url"
+                    )
+                }
+                sb.append(buf, 0, n)
+            }
+            return sb.toString()
+        }
     }
 
     private fun open(
@@ -51,7 +72,13 @@ object Net {
         val code = conn.responseCode
         if (code !in 200..299 && code != 416) {
             val hint = try {
-                conn.errorStream?.bufferedReader()?.use { it.readText() }
+                // Only a 160-char hint is kept; never slurp a whole
+                // (potentially huge) error page into RAM for it.
+                conn.errorStream?.bufferedReader()?.use { r ->
+                    val buf = CharArray(16_384)
+                    val n = r.read(buf)
+                    if (n <= 0) "" else String(buf, 0, n)
+                }
                     ?.replace(Regex("<[^>]+>"), " ")
                     ?.replace(Regex("\\s+"), " ")?.trim()?.take(160)
             } catch (e: Exception) {
@@ -363,9 +390,23 @@ object LeafApi {
         return key
     }
 
-    data class Build(val fileName: String, val url: String, val sha256: String, val size: Long = -1)
+    data class Build(val fileName: String, val url: String, val sha256: String, val size: Long = -1, val source: String = "dl.leafmc.one")
 
     fun latestBuild(mcVersion: String): Build {
+        if (PatatasFork.leafEnabled) {
+            try {
+                val asset = GitHubApi.releaseAssets(PatatasFork.LEAF_REPO)
+                    .firstOrNull { it.name.contains(mcVersion) &&
+                        it.name.endsWith(".jar") && it.sha256 != null }
+                    ?: throw IllegalStateException(
+                        "no Patatas Leaf jar for $mcVersion")
+                return Build(asset.name, asset.url, asset.sha256!!,
+                    asset.size, PatatasFork.LEAF_REPO)
+            } catch (_: Exception) {
+                // Fall through to stock Leaf; caller logs the build
+                // actually used, never claims the fork on fallback.
+            }
+        }
         val root = Net.getJson(
             "https://dl.leafmc.one/v3/projects/leaf/versions/$mcVersion/builds/latest"
         )

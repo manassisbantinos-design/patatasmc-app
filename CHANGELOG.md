@@ -1,6 +1,33 @@
 # Changelog
 
-## 0.3.3 — Batch prep, NO APK yet (2026-12-25)
+## 0.3.3 — Batch prep, local APK built 2026-12-29 (phone-unverified)
+
+- Built 2026-12-29 06:44 Athens, phone-unverified: the 04:44
+  and 05:44 staged changes below now compile-verified
+  (`compileDebugKotlin` offline BUILD SUCCESSFUL, 1m22s) and
+  packaged via `.toolchain/package-apk.sh` into
+  `PatatasMC-0.3.3-debug.apk` (24,847,984 bytes, sha256
+  da3c99c1342baae3b4d48801479d016ad295ee61ddc448c36fec955add2af1a6,
+  apksigner verify OK, v3, 1 signer, local debug key). Stock
+  Java/Leaf; PatatasFork seam still disabled — no Patatas
+  Java/Leaf inside this APK. Phone test still pending.
+
+- Staged 2026-12-29 05:44, phone-unverified, compile NOT
+  verified this run (VM RAM 901-1039 MB available < 1.2 GiB
+  gate, compile not attempted; python/grep mirror only):
+  Net.getText body capped at 4M chars (all callers are small
+  JSON APIs; downloads stay streaming) and HTTP error hint
+  reads at most 16K chars instead of the whole error page,
+  so a huge response cannot OOM the app beside the server.
+
+- Staged 2026-12-29 04:44, phone-unverified, compile NOT
+  verified this run (VM RAM ~1.0-1.2 GiB available, Gradle
+  daemon died; python/grep mirror checks only): boot-stall
+  hint (process alive, no Done after 5 min -> one log line,
+  never a kill, stale Stop->Start watcher cannot fire);
+  pipeOutput regexes (ANSI/stack-frame/Done) compiled once
+  instead of per log line; log lines capped at 2000 chars in
+  buffer/console (full text in logs/latest.log).
 
 - Staged 2026-12-28, unpushed, phone-unverified: safe JVM flags
   from user ideas, no duplicates (string deduplication,

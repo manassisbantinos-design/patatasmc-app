@@ -384,7 +384,7 @@ class MainActivity : AppCompatActivity() {
             binding.tunnelSwitch.isEnabled = !checked
             updatePortForwardText()
             if (checked) toast("Port-forwarding mode: no tunnel, " +
-                "forward 25565 TCP + 19132 UDP to this phone")
+                "forward 25565 TCP + 19132 UDP and TCP to this phone")
         }
         binding.copyJavaButton.setOnClickListener {
             copyLanAddress(PortForward.JAVA_PORT, "Java")
@@ -1269,7 +1269,7 @@ class MainActivity : AppCompatActivity() {
             val lan = PortForward.lanIp(this)
             if (lan != null) binding.addressText.text =
                 "$lan:25565 (same Wi-Fi) · friends: your public IP " +
-                    "after forwarding 25565 TCP / 19132 UDP"
+                    "after forwarding 25565 TCP / 19132 UDP+TCP"
         }
         // Claim link arrived after Connect free was pressed: open it
         // once, with the agent already online behind it.
@@ -1345,7 +1345,7 @@ class MainActivity : AppCompatActivity() {
         val head = if (lan != null)
             "This phone (LAN IP): $lan\n" +
                 "Java: $lan:${PortForward.JAVA_PORT} (TCP)\n" +
-                "Bedrock: $lan:${PortForward.BEDROCK_PORT} (UDP, Geyser)\n" +
+                "Bedrock: $lan:${PortForward.BEDROCK_PORT} (UDP+TCP, Geyser)\n" +
                 "Router page: http://${gateway ?: "192.168.1.1"}"
         else
             "No Wi-Fi/LAN IP found. Join your home Wi-Fi -- port " +
@@ -1378,7 +1378,7 @@ class MainActivity : AppCompatActivity() {
     private fun runUpnp(add: Boolean) {
         binding.upnpButton.isEnabled = false
         binding.upnpRemoveButton.isEnabled = false
-        toast(if (add) "Asking router to open 25565 TCP + 19132 UDP (UPnP)…"
+        toast(if (add) "Asking router to open 25565 TCP + 19132 UDP+TCP (UPnP)…"
             else "Removing UPnP port mappings…")
         CoroutineScope(Dispatchers.IO).launch {
             val lines = try {

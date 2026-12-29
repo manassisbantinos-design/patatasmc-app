@@ -123,3 +123,65 @@ cap, DNS refresh, pinned fallback still open.
   so a Wi-Fi change + reconnect picks up new DNS servers.
 Still open: manual dashboard tunnel creation, re-claim
 recovery, pinned fallback version.
+
+## Re-audit 2026-12-28 23:23 (TUNNEL-GEYSER, code-read + web, phone-unverified)
+
+Verified fixed since 2026-12-25: per-port IPC addresses + loopback-only
+destination + stale clear (`ServerEngine.kt:1646-1685`), claim URL
+redacted (`:1492-1496`), bounded 256KB log tail (`:1542-1556`),
+crash-loop cap 10 + 60s healthy reset (`:1186-1204,1307-1311`),
+fallback download requires `playitd` asset (`Installer.kt:982-988`,
+still unpinned "latest" — risk 10 half-open), generation captured
+inside lock (`:1168-1175`).
+
+### NEW BUG D: regex fallback can overwrite Java address with Bedrock/voice one
+`recordPlayitAddress` (`ServerEngine.kt:1425-1436`) unconditionally
+sets `playitAddress` (the Java slot) + prefs from any address-shaped
+text in daemon stdout (`:1511`) or log-file tail (`:1553-1556`),
+with no port/protocol knowledge. A Bedrock/voice tunnel line scanned
+before IPC connects (log scan runs at daemon start, `:1321`) shows/
+copies the wrong address as Java until IPC next overwrites it; if
+IPC is broken, it stays wrong. Fix: regex fallback only when no IPC
+snapshot seen yet this run, and never overwrite an IPC-confirmed
+address; or drop log-scan recording entirely (IPC + stored prefs
+already cover it).
+
+### NEW BUG E: IPC addrFor is protocol-blind (matters with NetherNet)
+`addrFor(port)` (`ServerEngine.kt:1652-1658`) matches destination
+port + loopback only, not tunnel protocol/type. With Geyser
+NetherNet needing 19132 TCP **and** UDP (see GEYSER-BEDROCK-AUDIT
+Bug A), `firstOrNull` may surface the TCP signaling tunnel as "the
+Bedrock address" while UDP is missing (or vice versa), and a UDP
+25565 tunnel would pose as Java. Fix: match protocol field from IPC
+tunnel object if present; surface Bedrock only when required
+protocol(s) exist, else log which half is missing. Needs one real
+IPC snapshot dump (redacted) to confirm field names — phone task.
+
+### Still open
+Manual dashboard tunnel creation (risk 2, biggest Easy friction),
+re-claim recovery (risk 5), `playitOnline` = socket exists not
+cloud-reachable (risk 4; UI wording improved, semantics unchanged),
+unpinned fallback version (risk 10 half). Outside join unverified.
+
+## Tunnel alternatives vs Playit (free, no card, Android, UDP) — 2026-12-28
+| Option | Free/no card | UDP 19132 | Friends install? | Android host feasibility | Verdict |
+|---|---|---|---|---|---|
+| **Playit (current)** | Free, 4 ports, persistent address | Yes, own tunnel | No — just address | Bundled static-musl agent already works | **Keep default.** Only option: public address + UDP + zero friend setup. Watch 4-port cap if NetherNet adds 19132 TCP (25565+19132TCP+19132UDP+24454 voice = 4). |
+| Pinggy | Free, no signup, no card | Yes but CLI-only (beta); SSH carries TCP only | No | Poor: UDP needs Pinggy CLI (Node SDK = Linux glibc arm64, not Android bionic; no bundled binary), free tunnels die at **60 min** with new random port each time | Reject for Easy. Emergency Java-only via SSH would still need an SSH client in-app. 60-min re-share kills kids' use. |
+| ZeroTier | Free Personal: 10 devices, 1 network, non-commercial | Yes, inside virtual LAN (multicast too, LAN discovery bonus) | **Yes** — every friend installs ZeroTier One, joins Network ID, host authorizes each device | Official Android app, but uses the single Android VPN slot (conflicts with any other VPN); cannot bundle/embed easily | Best **fallback** for a trusted small group if Playit down/CGNAT; not Easy default (per-friend install+authorize, 10-device cap, no consoles). |
+| Tailscale | Free Personal: 6 users, unlimited devices/user, non-commercial | Yes inside tailnet; **Funnel (public) is TCP/TLS only, no UDP** | **Yes** — every friend needs account + app; sharing can limit to host device | Official Android app, same single-VPN-slot conflict | Fallback only, heavier than ZeroTier (accounts). No public Bedrock address possible via Funnel. |
+Sources (checked 2026-12-28): pinggy.io pricing/UDP pages (free 60-min,
+UDP via CLI beta), ZeroTier/Tailscale free-plan limits as listed
+Nov-Dec 2026 (10 devices/1 network; 6 users). No signup/payment/keys
+were created for this audit.
+
+## Phone tunnel checklist additions
+- [ ] Dump one redacted IPC snapshot: confirm protocol/type field
+      names for Bug E fix; confirm Bedrock tunnel object shape.
+- [ ] Create 19132 TCP+UDP Playit tunnels (if nethernet): app shows
+      Bedrock address only when both exist; delete UDP half =>
+      app/log says which half missing, Java unaffected.
+- [ ] Daemon log containing Bedrock address first: Java slot never
+      shows it (Bug D regression).
+- [ ] Free-port budget: 4 tunnels coexist on free account or exact
+      dashboard error recorded.

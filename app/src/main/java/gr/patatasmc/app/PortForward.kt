@@ -17,7 +17,8 @@ import java.net.URL
  * Port-forwarding mode (no tunnel): friends join through the home
  * router's public IP once the router forwards
  *   Java    25565 TCP  -> this phone
- *   Bedrock 19132 UDP  -> this phone (Geyser)
+ *   Bedrock 19132 UDP+TCP -> this phone (Geyser: UDP gameplay,
+ *   TCP NetherNet signaling/discovery on current Geyser)
  * This object shows the phone's LAN IP, can ask the router to open
  * those ports automatically via UPnP IGD (SSDP discovery + SOAP
  * AddPortMapping, only ever on an explicit user tap), and can look
@@ -35,7 +36,12 @@ object PortForward {
 
     val mappings = listOf(
         Mapping(JAVA_PORT, "TCP", "PatatasMC Java"),
-        Mapping(BEDROCK_PORT, "UDP", "PatatasMC Bedrock")
+        Mapping(BEDROCK_PORT, "UDP", "PatatasMC Bedrock UDP"),
+        // Current Geyser (NetherNet) also uses 19132 TCP for
+        // signaling/discovery; UDP-only forwarding half-connects
+        // outside Bedrock joins (audit Bug A). Harmless on older
+        // RakNet-only Geyser: nothing listens, router just forwards.
+        Mapping(BEDROCK_PORT, "TCP", "PatatasMC Bedrock TCP")
     )
 
     /**
@@ -279,7 +285,7 @@ object PortForward {
 
     /**
      * Ask the router (UPnP) to forward Java 25565 TCP + Bedrock
-     * 19132 UDP to this phone. Blocking; background thread, user tap
+     * 19132 UDP and TCP to this phone. Blocking; background thread, user tap
      * only. Returns plain-language result lines for UI + console.
      * Lease 0 = until removed / router reboot on most IGDs; some
      * routers reject 0, so retry once with a 1-day lease.
@@ -385,9 +391,12 @@ object PortForward {
             "internal IP $phone, internal port $JAVA_PORT (Java).\n" +
             "4. Add: external $BEDROCK_PORT, protocol UDP, " +
             "internal IP $phone, internal port $BEDROCK_PORT (Bedrock).\n" +
-            "5. Reserve $phone for this phone in DHCP settings, so " +
+            "5. Add the same $BEDROCK_PORT again with protocol TCP " +
+            "(Bedrock signaling; some routers let you pick TCP+UDP " +
+            "in one rule instead).\n" +
+            "6. Reserve $phone for this phone in DHCP settings, so " +
             "the IP never changes.\n" +
-            "6. Friends join your public IP (shown above / search " +
+            "7. Friends join your public IP (shown above / search " +
             "\"what is my IP\"); same Wi-Fi friends use $phone.\n" +
             "If your public IP starts with 100.64-127, 10., 172.16-31 " +
             "or 192.168., your ISP uses CGNAT and forwarding cannot " +

@@ -35,7 +35,7 @@ data class ServerConfig(
      *  a join attempt on the address wakes the server again. */
     val autoSleepMinutes: Int = 0,
     /** Port-forwarding mode: no Playit tunnel; friends join via the
-     *  router's public IP after forwarding 25565 TCP / 19132 UDP to
+     *  router's public IP after forwarding 25565 TCP / 19132 UDP+TCP to
      *  this phone's LAN IP (Advanced shows the exact steps + UPnP). */
     val portForward: Boolean = false,
     /** Render/view distance in chunks (server.properties view-distance).
@@ -622,11 +622,35 @@ object CpuTuning {
     /** Affinity mask (hex, taskset format) for the [wanted] fastest
      *  cores, or null when sysfs gives no usable frequencies or the
      *  mask would be every core anyway (nothing to gain). */
-    fun bigCoreMask(wanted: Int): Pair<String, List<Core>>? {
-        val cores = coresBySpeed()
-        if (cores.size < 2 || wanted < 1) return null
-        val chosen = cores.take(wanted.coerceAtMost(cores.size))
-        if (chosen.size >= cores.size) return null
+    fun bigCoreMask(wanted: Int): Pair<String, List<Core>>? =
+        maskFor(coresBySpeed(), wanted)
+
+    /**
+     * Pure mask choice, split out so it is testable without sysfs.
+     *
+     * Pin ONLY at a real cluster boundary: every chosen core must be
+     * strictly faster than every excluded core. Otherwise pinning
+     * buys nothing and only restricts Android's scheduler (thermal
+     * migration included):
+     * - Kirin 710 (4x A73 @2.2 GHz + 4x A53 @1.7 GHz), Easy mode
+     *   wanted=7: the mask was 4 big + 3 little, so the tick thread
+     *   could still land on a little core while the 8th core was
+     *   fenced off. wanted=4 is the real big cluster and still pins.
+     * - Homogeneous SoC, wanted=4 of 8 equal cores: the mask fenced
+     *   the server onto 4 arbitrary equal cores for no speed gain.
+     * Both now return null = leave scheduling to Android, which can
+     * still place the tick thread on a big core by itself.
+     */
+    fun maskFor(cores: List<Core>, wanted: Int): Pair<String, List<Core>>? {
+        val sorted = cores
+            .filter { it.index in 0..63 && it.maxFreqKhz > 0 }
+            .distinctBy { it.index }
+            .sortedByDescending { it.maxFreqKhz }
+        if (sorted.size < 2 || wanted < 1) return null
+        val chosen = sorted.take(wanted.coerceAtMost(sorted.size))
+        if (chosen.size >= sorted.size) return null
+        val fastestExcluded = sorted[chosen.size].maxFreqKhz
+        if (chosen.minOf { it.maxFreqKhz } <= fastestExcluded) return null
         var mask = 0L
         for (core in chosen) mask = mask or (1L shl core.index)
         return mask.toString(16) to chosen
@@ -639,7 +663,8 @@ object CpuTuning {
      */
     fun applyAffinity(pid: Int, wanted: Int): String {
         val (mask, chosen) = bigCoreMask(wanted)
-            ?: return "CPU affinity: all cores look equal (or sysfs " +
+            ?: return "CPU affinity: no faster cluster to pin to " +
+                "(equal cores, wanted spans clusters, or sysfs " +
                 "unreadable), leaving scheduling to Android."
         val desc = chosen.joinToString(",") {
             "cpu${it.index}@${it.maxFreqKhz / 1000}MHz"

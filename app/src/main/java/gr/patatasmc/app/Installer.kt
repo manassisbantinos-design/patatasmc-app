@@ -28,7 +28,14 @@ object Installer {
         // which Android keeps when the new APK is installed over the old
         // one (same package + signing key). A valid cached JRE is used
         // as-is -- no network, no re-download, no re-extract.
-        findJava(dir)?.let { existing ->
+        val javaMarker = File(dir, ".patatasmc-java")
+        val javaMarkerSource = if (javaMarker.isFile)
+            javaMarker.readText().trim().split('|').getOrNull(4) else null
+        val javaForkMismatch = PatatasFork.javaEnabled &&
+            javaMarkerSource != PatatasFork.JAVA_REPO
+        if (javaForkMismatch) log("[PatatasMC] Patatas Java enabled; " +
+            "cached stock Java will not be reused, downloading fork…")
+        if (!javaForkMismatch) findJava(dir)?.let { existing ->
             val home = javaHomeOf(existing)
             val libjvm = findLibjvm(home)
             val libjava = listOf("lib/libjava.so", "lib/aarch64/libjava.so")
@@ -48,7 +55,7 @@ object Installer {
         // with NO network. The old flow called the GitHub API first,
         // so an offline/API-failed re-entry failed (or looked like a
         // re-download) even though the archive was already on disk.
-        cachedJavaArchive(context, dir, javaVersion)?.let { archive ->
+        if (!javaForkMismatch) cachedJavaArchive(context, dir, javaVersion)?.let { archive ->
             log("[PatatasMC] Using cached Java $javaVersion archive " +
                 "${archive.name} (no download), extracting…")
             extractTarXz(archive, dir)
@@ -62,11 +69,32 @@ object Installer {
         }
 
         log("[PatatasMC] Downloading Java $javaVersion for Android ARM64 (one time)…")
-        val assets = GitHubApi.releaseAssets(
-            "AngelAuraMC/angelauramc-openjdk-build", "download_jre$javaVersion"
-        )
-        val asset = assets.firstOrNull { it.name.contains("arm64") && it.name.endsWith(".tar.xz") }
-            ?: throw IllegalStateException("No Android ARM64 Java $javaVersion build found")
+        val javaSources = buildList {
+            if (PatatasFork.javaEnabled)
+                add(PatatasFork.JAVA_REPO to "jre$javaVersion")
+            add("AngelAuraMC/angelauramc-openjdk-build" to "download_jre$javaVersion")
+        }
+        var foundAsset: GitHubApi.Asset? = null
+        var assetSource = ""
+        var lastError: Exception? = null
+        for ((repo, tag) in javaSources) {
+            try {
+                val found = GitHubApi.releaseAssets(repo, tag)
+                    .firstOrNull { it.name.contains("arm64") &&
+                        it.name.endsWith(".tar.xz") &&
+                        (repo != PatatasFork.JAVA_REPO || it.sha256 != null) }
+                if (found != null) { foundAsset = found; assetSource = repo; break }
+                lastError = IllegalStateException("no arm64 tar.xz in $repo@$tag")
+            } catch (e: Exception) {
+                lastError = e
+                if (repo == PatatasFork.JAVA_REPO) log(
+                    "[PatatasMC] Patatas Java unavailable (${e.message}); " +
+                    "falling back to stock Android OpenJDK")
+            }
+        }
+        val asset = foundAsset ?: throw IllegalStateException(
+            "No Android ARM64 Java $javaVersion build found (${lastError?.message})")
+        log("[PatatasMC] Java source: $assetSource (${asset.name})")
         val archive = File(Paths.downloadsDir(context), asset.name)
         Net.download(asset.url, archive, sha256 = asset.sha256, expectedSize = asset.size, onProgress = log)
 
@@ -76,7 +104,7 @@ object Installer {
             ?: throw IllegalStateException("Java extraction finished but bin/java was not found")
         fixRuntimePermissions(dir)
         AtomicFiles.writeText(File(dir, ".patatasmc-java"), 
-            "$javaVersion|${asset.name}|${asset.size}|${asset.sha256 ?: ""}"
+            "$javaVersion|${asset.name}|${asset.size}|${asset.sha256 ?: ""}|$assetSource"
         )
         log("[PatatasMC] Java $javaVersion ready (saved; reused on later starts)")
         return java
@@ -227,8 +255,10 @@ object Installer {
         // one API check below, then the marker is upgraded).
         val markerParts = if (marker.exists())
             marker.readText().trim().split('|') else emptyList()
-        if (markerParts.size >= 4 && markerParts[0] == mcVersion &&
-            isValidJar(jar)) {
+        val leafForkMismatch = PatatasFork.leafEnabled &&
+            markerParts.getOrNull(4) != PatatasFork.LEAF_REPO
+        if (!leafForkMismatch && markerParts.size >= 4 &&
+            markerParts[0] == mcVersion && isValidJar(jar)) {
             val size = markerParts[2].toLongOrNull() ?: -1
             if ((size <= 0 || jar.length() == size) &&
                 sha256Ok(jar, markerParts.getOrNull(3))) {
@@ -241,7 +271,7 @@ object Installer {
         }
         // Saved jar for this version from an earlier switch.
         val index = leafCacheIndex(context)
-        index[mcVersion]?.let { parts ->
+        if (!leafForkMismatch) index[mcVersion]?.let { parts ->
             val cached = File(leafCacheDir(context),
                 "$mcVersion-${parts[1]}")
             val size = parts[2].toLongOrNull() ?: -1
@@ -263,8 +293,8 @@ object Installer {
             // corrupt jar that still opens as a zip must not boot
             // just because the API is unreachable.
             val markerSize = markerParts.getOrNull(2)?.toLongOrNull() ?: -1
-            if (markerParts.size >= 4 && markerParts[0] == mcVersion &&
-                isValidJar(jar) &&
+            if (!leafForkMismatch && markerParts.size >= 4 &&
+                markerParts[0] == mcVersion && isValidJar(jar) &&
                 (markerSize <= 0 || jar.length() == markerSize) &&
                 sha256Ok(jar, markerParts.getOrNull(3))) {
                 log("[PatatasMC] Leaf version check failed " +
@@ -283,7 +313,7 @@ object Installer {
             (build.size <= 0 || jar.length() == build.size) && isValidJar(jar) &&
             sha256Ok(jar, build.sha256)
         ) {
-            AtomicFiles.writeText(marker, "$mcVersion|${build.fileName}|${build.size}|${build.sha256}")
+            AtomicFiles.writeText(marker, "$mcVersion|${build.fileName}|${build.size}|${build.sha256}|${build.source}")
             log("[PatatasMC] Using cached Leaf ${build.fileName} (no download)")
             return jar
         }
@@ -321,7 +351,7 @@ object Installer {
         )
         if (!downloaded)
             log("[PatatasMC] Using cached Leaf ${build.fileName} (no download)")
-        AtomicFiles.writeText(marker, "$mcVersion|${build.fileName}|${build.size}|${build.sha256}")
+        AtomicFiles.writeText(marker, "$mcVersion|${build.fileName}|${build.size}|${build.sha256}|${build.source}")
         return jar
     }
 
@@ -403,9 +433,68 @@ object Installer {
         // Pre-seed the two settings kids always forget. Geyser keeps unknown keys
         // and fills in the rest of its config on first start.
         val geyserDir = File(plugins, "Geyser-Spigot").apply { mkdirs() }
-        val config = File(geyserDir, "config.yml")
-        if (!config.exists())
-            AtomicFiles.writeText(config, YamlGuard.GEYSER_SEED)
+        ensureGeyserConfig(File(geyserDir, "config.yml"), log)
+    }
+
+    /** Seed a missing Geyser config; repair a valid-but-wrong one
+     *  (audit Bug B): seed was write-only-if-absent, so an existing
+     *  config with auth-type online (old `remote:` section or new
+     *  `java:`) stayed wrong forever and Bedrock players were asked
+     *  for a paid Java account. Patch only the auth-type line under
+     *  remote:/java: and the port line under bedrock:, in place;
+     *  never append a duplicate section. Failure only logs -- the
+     *  caller already keeps Java booting without Bedrock. */
+    private fun ensureGeyserConfig(config: File, log: (String) -> Unit) {
+        try {
+            if (!config.exists()) {
+                AtomicFiles.writeText(config, YamlGuard.GEYSER_SEED)
+                return
+            }
+            val lines = config.readLines().toMutableList()
+            var section = ""
+            var sawAuthType = false
+            var changed = false
+            for (i in lines.indices) {
+                val line = lines[i]
+                val top = Regex("^([A-Za-z0-9_-]+):\\s*(#.*)?$")
+                    .find(line)?.groupValues?.get(1)
+                if (top != null) { section = top; continue }
+                if (section == "remote" || section == "java") {
+                    val m = Regex("^(\\s*auth-type:\\s*)([^#\\s]+)(.*)$")
+                        .find(line)
+                    if (m != null) {
+                        sawAuthType = true
+                        if (m.groupValues[2] != "floodgate") {
+                            lines[i] = m.groupValues[1] + "floodgate" +
+                                m.groupValues[3]
+                            changed = true
+                        }
+                    }
+                }
+                if (section == "bedrock") {
+                    val m = Regex("^(\\s*port:\\s*)(\\d+)(.*)$").find(line)
+                    if (m != null && m.groupValues[2] != "19132") {
+                        lines[i] = m.groupValues[1] + "19132" +
+                            m.groupValues[3]
+                        changed = true
+                    }
+                }
+            }
+            if (changed) {
+                AtomicFiles.writeText(config,
+                    lines.joinToString("\n") + "\n")
+                log("[PatatasMC] Geyser config repaired " +
+                    "(auth-type floodgate, Bedrock port 19132).")
+            } else if (!sawAuthType) {
+                log("[PatatasMC] Warning: Geyser config has no " +
+                    "auth-type; if Bedrock asks for a Java account, " +
+                    "delete plugins/Geyser-Spigot/config.yml and " +
+                    "restart.")
+            }
+        } catch (e: Exception) {
+            log("[PatatasMC] Geyser config check failed " +
+                "(${e.message}); Bedrock may not accept players.")
+        }
     }
 
     /** Bedrock toggle OFF on Leaf: park Geyser/Floodgate jars as
@@ -475,11 +564,11 @@ object Installer {
         val dir = File(Paths.serverDir(context), "config/Geyser-Fabric")
             .apply { mkdirs() }
         val config = File(dir, "config.yml")
-        if (!config.exists()) {
-            AtomicFiles.writeText(config, YamlGuard.GEYSER_SEED)
+        val wasMissing = !config.exists()
+        ensureGeyserConfig(config, log)
+        if (wasMissing && config.exists())
             log("[PatatasMC] Geyser Fabric config seeded " +
                 "(Bedrock 19132, auth-type floodgate).")
-        }
     }
 
     // ---- per-version plugin/mod cache -------------------------------
@@ -960,7 +1049,7 @@ object Installer {
      * is a static musl binary, which is what Termux users run on Android.
      * First run prints a claim link; the user opens it once, free account,
      * then creates a Minecraft Java tunnel to 127.0.0.1:25565
-     * (and a UDP tunnel to 19132 for Bedrock) in the Playit dashboard.
+     * (and UDP + TCP tunnels to 19132 for Bedrock) in the Playit dashboard.
      */
     fun ensurePlayit(context: Context, log: (String) -> Unit): File {
         // Bundled in jniLibs as libplayit.so (playit-linux-aarch64 v2.1.1,

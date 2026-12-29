@@ -39,7 +39,9 @@ object ServerEngine {
          *  prefs. This -- not the LAN IP -- is what friends join with
          *  and what Copy address must copy. */
         val playitAddress: String? = null,
-        /** Bedrock UDP 19132 tunnel address, if its own tunnel exists. */
+        /** Bedrock UDP 19132 tunnel address (gameplay), if it exists.
+         *  NetherNet also needs a TCP 19132 tunnel; that half has no
+         *  address slot of its own, only a log warning when missing. */
         val playitBedrockAddress: String? = null,
         /** Voice-chat UDP 24454 tunnel address, if it exists. */
         val playitVoiceAddress: String? = null,
@@ -59,6 +61,15 @@ object ServerEngine {
     private val listeners = CopyOnWriteArrayList<(State) -> Unit>()
     private val logListeners = CopyOnWriteArrayList<(String) -> Unit>()
     private val logBuffer = ArrayDeque<String>()
+
+    // Compiled once, not per log line: pipeOutput runs these on
+    // every server line; Regex() construction per line is pure
+    // CPU/heat on the phone for zero benefit.
+    private val ansiRegex = Regex("\u001B\\[[0-9;]*m")
+    private val stackFrameRegex =
+        Regex("""at [\w.$]+/?.*\(.*\)(\s*~\[.*\])?""")
+    private val stackMoreRegex = Regex("""\.\.\. \d+ more""")
+    private val doneRegex = Regex("""Done \([^)]*\)!""")
 
     @Volatile private var serverProcess: Process? = null
     @Volatile private var playitProcess: Process? = null
@@ -105,6 +116,15 @@ object ServerEngine {
     @Volatile private var autoTpsLowStreak: Int = 0
     @Volatile private var autoTpsGoodStreak: Int = 0
     @Volatile private var playitIpcFailureLogged: Boolean = false
+    /** True once an authoritative IPC tunnels snapshot was applied.
+     *  After that the regex/log fallback must never write the Java
+     *  address slot again (it cannot tell a Bedrock/voice tunnel
+     *  address from the Java one -- audit Bug D). */
+    @Volatile private var playitIpcConfirmed: Boolean = false
+    /** Last IPC Bedrock TCP 19132 (NetherNet signaling) tunnel
+     *  address, for change-logging only -- not shown/copied, the
+     *  UDP address is the one Bedrock players type. */
+    @Volatile private var lastPlayitBedrockTcpAddress: String? = null
     /** Patatas OpenJDK boost: CDS archive being created this boot
      *  (ArchiveClassesAtExit). Kept only if the server reached Done;
      *  an early crash discards it so a partial archive is never
@@ -174,11 +194,18 @@ object ServerEngine {
     }
 
     fun log(line: String) {
+        // Cap one line: a plugin dumping a multi-MB single line
+        // would otherwise sit in the 400-line buffer and be
+        // appended whole to the console view (memory + UI jank
+        // on a 4 GB phone). Full text stays in logs/latest.log.
+        val capped = if (line.length > 2000)
+            line.take(2000) + " …[truncated, full log: logs/latest.log]"
+        else line
         synchronized(logBuffer) {
-            logBuffer.addLast(line)
+            logBuffer.addLast(capped)
             while (logBuffer.size > 400) logBuffer.removeFirst()
         }
-        logListeners.forEach { it(line) }
+        logListeners.forEach { it(capped) }
     }
 
     val isRunning: Boolean get() = serverProcess?.isAlive == true
@@ -386,8 +413,20 @@ object ServerEngine {
                     when (config.engine) {
                         Engine.LEAF -> {
                             val jar = Installer.ensureLeaf(context, config.mcVersion, ::log)
-                            if (config.bedrock) Installer.ensureBedrock(context, ::log)
-                            else Installer.disableBedrock(context, ::log)
+                            // Bedrock is optional: a Geyser/Floodgate
+                            // download failure (e.g. offline first
+                            // start) must not kill the Java server
+                            // (audit Bug C). Boot Java-only + note.
+                            if (config.bedrock) {
+                                try {
+                                    Installer.ensureBedrock(context, ::log)
+                                } catch (e: Exception) {
+                                    log("[PatatasMC] Bedrock unavailable " +
+                                        "(${e.message}); Java server still " +
+                                        "starts. Connect to internet and " +
+                                        "restart to download Geyser.")
+                                }
+                            } else Installer.disableBedrock(context, ::log)
                             // Toggles authoritative on Leaf too (same
                             // as Fabric/NeoForge below): CURATED_PLUGINS
                             // lacks these slugs, but custom plugin
@@ -443,8 +482,19 @@ object ServerEngine {
                                 (if (config.bedrock) setOf("geyser", "floodgate") else emptySet()) +
                                 (if (config.voiceChat) setOf("simple-voice-chat") else emptySet()) +
                                 (if (config.squaremap) setOf("squaremap") else emptySet())
-                            if (config.bedrock)
-                                Installer.seedFabricBedrock(context, ::log)
+                            // Same Bug C shape: Geyser seed failure
+                            // must not kill the Java start (mod
+                            // downloads already fail per-slug inside
+                            // installMods).
+                            if (config.bedrock) {
+                                try {
+                                    Installer.seedFabricBedrock(context, ::log)
+                                } catch (e: Exception) {
+                                    log("[PatatasMC] Bedrock config seed " +
+                                        "failed (${e.message}); Java " +
+                                        "server still starts.")
+                                }
+                            }
                             Installer.installMods(context, mods, config.mcVersion,
                                 "fabric", ::log, cleanupDeselected = config.managePlugins)
                             mainClass = Installer.jarMainClass(jar)
@@ -580,6 +630,25 @@ object ServerEngine {
             serverProcess = process
             serverStdin = process.outputStream.bufferedWriter()
             pipeOutput(process, "server")
+            // Boot-stall hint (never a kill): if the process is
+            // alive but no Done/ready line after 5 min (normal
+            // first boot 1-3 min), say so once instead of leaving
+            // STARTING unexplained forever -- a hung plugin load
+            // or a prompt waiting on stdin looks identical to a
+            // slow boot from the UI. Identity check: a Stop->Start
+            // replaces serverProcess, so a stale watcher from the
+            // previous boot can never fire on the new one.
+            thread(name = "boot-stall-hint", isDaemon = true) {
+                Thread.sleep(5 * 60_000L)
+                if (process.isAlive && !ready &&
+                    serverProcess === process && !cancelRequested) {
+                    log("[PatatasMC] Still starting after 5 minutes. " +
+                        "First boot/world creation can be slow, but if " +
+                        "the log above stopped moving, a plugin may be " +
+                        "stuck loading -- check the last lines, or Stop " +
+                        "and start again. The server was NOT stopped.")
+                }
+            }
             val lan = lanAddress()?.let { "$it:25565 (same Wi-Fi)" }
             setState(
                 state.copy(
@@ -610,11 +679,12 @@ object ServerEngine {
             if (config.portForward) {
                 // Port-forwarding mode: no tunnel agent at all.
                 // Friends join the router public IP after forwarding
-                // 25565 TCP / 19132 UDP to this phone (Advanced card
+                // 25565 TCP / 19132 UDP+TCP to this phone (Advanced card
                 // shows LAN IP, steps and a UPnP button).
                 val lanIp = PortForward.lanIp(context)
                 log("Port-forwarding mode: no Playit tunnel. Forward " +
-                    "25565 TCP (Java) and 19132 UDP (Bedrock) on your " +
+                    "25565 TCP (Java) and 19132 UDP + TCP (Bedrock) " +
+                    "on your " +
                     "router to this phone" +
                     (if (lanIp != null) " ($lanIp)" else "") +
                     ", friends join your public IP.")
@@ -1370,7 +1440,9 @@ object ServerEngine {
                         markPlayitClaimed()
                         log("Playit setup finished. Create a Minecraft Java " +
                             "tunnel to 127.0.0.1:25565 in the Playit dashboard " +
-                            "(and UDP 19132 for Bedrock).")
+                            "(and UDP + TCP 19132 tunnels for Bedrock; " +
+                            "Playit free allows 4 ports, so voice chat " +
+                            "then needs Premium or no voice tunnel).")
                         break
                     }
                     if (playitSetupDone) break
@@ -1422,10 +1494,17 @@ object ServerEngine {
     }
 
     /** Record a public tunnel address: state + prefs, display wins
-     *  over LAN, and seeing one proves the agent is claimed. */
+     *  over LAN, and seeing one proves the agent is claimed.
+     *  Regex/log fallback ONLY (audit Bug D): the text carries no
+     *  port/protocol, so a Bedrock/voice tunnel address must never
+     *  land in the Java slot. It may only fill an empty slot before
+     *  IPC has spoken; IPC + stored prefs are authoritative. */
     private fun recordPlayitAddress(raw: String) {
         val address = raw.trim().trim(',', ';', '"', '\'', '(', ')', '[', ']')
         if (address.isBlank() || address.contains("://")) return
+        if (playitIpcConfirmed) return
+        val existing = state.playitAddress
+        if (existing != null && existing != address) return
         val changed = state.playitAddress != address
         playitSetupDone = true
         appContext?.let { Prefs.savePlayitAddress(it, address) }
@@ -1620,6 +1699,57 @@ object ServerEngine {
         }
     }
 
+    /** Protocol of one IPC tunnel object: "tcp", "udp", "both", or
+     *  null when the object carries no recognisable protocol hint.
+     *  The exact IPC field name is not phone-confirmed yet, so scan
+     *  every string value (except address/destination/name/id, which
+     *  could contain misleading substrings) for tcp/udp or the
+     *  Playit game types minecraft-java (TCP) / minecraft-bedrock
+     *  and voice (UDP). Null = unknown, caller keeps old behaviour. */
+    private fun playitTunnelProtocol(tunnel: org.json.JSONObject): String? {
+        val hints = mutableListOf<String>()
+        fun walk(key: String, value: Any?) {
+            when (value) {
+                is org.json.JSONObject -> {
+                    val keys = value.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        if (k !in setOf("display_address", "destination",
+                                "name", "id", "tunnel_id"))
+                            walk(k, value.opt(k))
+                    }
+                }
+                is org.json.JSONArray ->
+                    for (i in 0 until value.length()) walk(key, value.opt(i))
+                is String -> hints += value.lowercase()
+                is Number -> if ("proto" in key.lowercase()) {
+                    if (value.toInt() == 6) hints += "tcp"
+                    if (value.toInt() == 17) hints += "udp"
+                }
+                is Boolean -> if (value) {
+                    val k = key.lowercase()
+                    if (k == "udp" || k == "is_udp") hints += "udp"
+                    if (k == "tcp" || k == "is_tcp") hints += "tcp"
+                }
+            }
+        }
+        walk("", tunnel)
+        val text = hints.joinToString(" ")
+        val tcp = Regex("(?<![a-z])tcp(?![a-z])").containsMatchIn(text) ||
+            Regex("minecraft[-_ ]?java").containsMatchIn(text)
+        val udp = Regex("(?<![a-z])udp(?![a-z])").containsMatchIn(text) ||
+            Regex("minecraft[-_ ]?bedrock").containsMatchIn(text) ||
+            Regex("(?<![a-z])bedrock(?![a-z])").containsMatchIn(text) ||
+            Regex("(?<![a-z])voice(?![a-z])").containsMatchIn(text)
+        return when {
+            tcp && udp -> "both"
+            tcp -> "tcp"
+            udp -> "udp"
+            Regex("(?<![a-z])both(?![a-z])").containsMatchIn(text) -> "both"
+            else -> null
+        }
+    }
+
     /** Extract tunnel address + claimed/pending state from one IPC
      *  JSON line. Never logs the raw line (it can carry account data). */
     private fun handlePlayitIpcLine(line: String) {
@@ -1649,19 +1779,58 @@ object ServerEngine {
                 (sawTunnelsArray && (playitSetupDone || state.playitClaimed))) {
                 // Per-port addresses; NO first-enabled fallback (a
                 // Bedrock/voice tunnel must never pose as Java).
-                fun addrFor(port: String): String? = enabled.firstOrNull {
-                    val dest = it.optString("destination").trim()
-                    dest.substringAfterLast(":") == port &&
-                        (dest.startsWith("127.0.0.1:") ||
-                         dest.startsWith("localhost:") ||
-                         dest.startsWith("[::1]:"))
-                }?.optString("display_address")?.trim()?.takeIf { it.isNotBlank() }
-                val java = addrFor("25565")
-                val bedrock = addrFor("19132")
-                val voice = addrFor("24454")
+                // Protocol must match too (audit Bug E): Java 25565
+                // is TCP, Bedrock 19132 / voice 24454 are UDP. A
+                // tunnel whose IPC object says the opposite protocol
+                // (e.g. NetherNet TCP 19132 signaling) never fills
+                // the slot; unknown protocol shape stays accepted
+                // (field names unconfirmed on phone) but an exact
+                // protocol match always wins over an unknown one.
+                fun addrFor(port: String, proto: String): String? {
+                    val candidates = enabled.filter {
+                        val dest = it.optString("destination").trim()
+                        dest.substringAfterLast(":") == port &&
+                            (dest.startsWith("127.0.0.1:") ||
+                             dest.startsWith("localhost:") ||
+                             dest.startsWith("[::1]:"))
+                    }
+                    val pick = candidates.firstOrNull {
+                        val p = playitTunnelProtocol(it)
+                        p == proto || p == "both"
+                    } ?: candidates.firstOrNull {
+                        playitTunnelProtocol(it) == null
+                    }
+                    return pick?.optString("display_address")?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                }
+                fun wrongProtoOnly(port: String, proto: String): Boolean {
+                    val candidates = enabled.filter {
+                        val dest = it.optString("destination").trim()
+                        dest.substringAfterLast(":") == port &&
+                            (dest.startsWith("127.0.0.1:") ||
+                             dest.startsWith("localhost:") ||
+                             dest.startsWith("[::1]:"))
+                    }
+                    return candidates.isNotEmpty() && candidates.all {
+                        val p = playitTunnelProtocol(it)
+                        p != null && p != proto && p != "both"
+                    }
+                }
+                val java = addrFor("25565", "tcp")
+                val bedrock = addrFor("19132", "udp")
+                // NetherNet signaling half (audit Bug A). Unknown
+                // protocol shape matches both addrFor calls, so no
+                // false "missing TCP" warning until IPC field names
+                // are phone-confirmed; an explicit UDP-only tunnel
+                // correctly leaves this null.
+                val bedrockTcp = addrFor("19132", "tcp")
+                val voice = addrFor("24454", "udp")
+                playitIpcConfirmed = true
                 val changed = java != state.playitAddress ||
                     bedrock != state.playitBedrockAddress ||
+                    bedrockTcp != lastPlayitBedrockTcpAddress ||
                     voice != state.playitVoiceAddress
+                lastPlayitBedrockTcpAddress = bedrockTcp
                 playitSetupDone = true
                 appContext?.let {
                     Prefs.savePlayitPortAddresses(it, java, bedrock, voice)
@@ -1674,12 +1843,24 @@ object ServerEngine {
                     playitClaimed = true, claimPending = false,
                     claimUrl = null))
                 if (changed) log(
-                    "Playit tunnels: Java ${java ?: "none — create a " +
-                        "Minecraft Java tunnel to 127.0.0.1:25565 in the " +
-                        "Playit dashboard"}" +
-                        (bedrock?.let { " · Bedrock $it" }
-                            ?: " · Bedrock outside needs its own UDP " +
-                                "19132 tunnel") +
+                    "Playit tunnels: Java ${java ?: if (
+                        wrongProtoOnly("25565", "tcp"))
+                        "none — the 25565 tunnel is UDP, Java needs " +
+                            "a TCP tunnel to 127.0.0.1:25565"
+                    else "none — create a Minecraft Java tunnel to " +
+                        "127.0.0.1:25565 in the Playit dashboard"}" +
+                        (bedrock?.let {
+                            " · Bedrock $it" +
+                                if (bedrockTcp == null)
+                                    " · Bedrock outside also needs a " +
+                                        "TCP 19132 tunnel (signaling)"
+                                else ""
+                        } ?: if (wrongProtoOnly("19132", "udp"))
+                                " · Bedrock: the 19132 tunnel is TCP " +
+                                    "only, Bedrock needs a UDP 19132 " +
+                                    "tunnel too"
+                            else " · Bedrock outside needs its own UDP " +
+                                "and TCP 19132 tunnels") +
                         (voice?.let { " · Voice $it" } ?: ""))
                 return
             }
@@ -1759,7 +1940,7 @@ object ServerEngine {
                     // Strip ANSI colour codes: they can split the
                     // "Done (...)" line so status never left
                     // Downloading/preparing while the server was up.
-                    val line = raw.replace(Regex("\u001B\\[[0-9;]*m"), "")
+                    val line = raw.replace(ansiRegex, "")
                     // Harmless known warnings (phone-verified boot):
                     // offline-mode banner, Floodgate language, Netty
                     // MAC, Geyser libdatachannel native-lib frames.
@@ -1820,10 +2001,8 @@ object ServerEngine {
                         return@forEachLine
                     }
                     val trimmed = line.trimStart()
-                    val isFrame = Regex(
-                        """at [\w.$]+/?.*\(.*\)(\s*~\[.*\])?""")
-                        .matches(trimmed) ||
-                        Regex("""\.\.\. \d+ more""").matches(trimmed)
+                    val isFrame = stackFrameRegex.matches(trimmed) ||
+                        stackMoreRegex.matches(trimmed)
                     if (isFrame) {
                         if (stackShown < 6) {
                             stackShown++
@@ -1849,7 +2028,7 @@ object ServerEngine {
                             emptySinceMs = System.currentTimeMillis()
                         log("[PatatasMC] Players online: $playerCount")
                     }
-                    val done = Regex("Done \\([^)]*\\)!").containsMatchIn(line) ||
+                    val done = doneRegex.containsMatchIn(line) ||
                         line.contains("For help, type") ||
                         line.contains("Server started", ignoreCase = true)
                     if (done && !ready) {

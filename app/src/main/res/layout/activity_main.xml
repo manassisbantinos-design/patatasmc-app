@@ -735,7 +735,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
-            android:text="Friends join your home public IP. Router must forward Java 25565 TCP and Bedrock 19132 UDP to this phone."
+            android:text="Friends join your home public IP. Router must forward Java 25565 TCP and Bedrock 19132 UDP and TCP to this phone."
             android:textColor="#7E9286"
             android:textSize="13sp" />
 

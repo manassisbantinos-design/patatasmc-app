@@ -147,3 +147,97 @@ exclusion, whitelist prefix text, resource measurement still open.
   limit) in switch text; key.pem already excluded from world
   backups (Extras.kt) and save slots keep config/key on
   toggle-off. Resource measurement still phone-gate only.
+
+## Re-audit 2026-12-28 23:23 (TUNNEL-GEYSER, code-read + web, phone-unverified)
+
+Verified still true: Leaf toggle-off parks jars (`Installer.kt:414-471`),
+Fabric seed (`Installer.kt:474-483`), `.bak` on weekly refresh
+(`Installer.kt:368-395`), NeoForge/Pumpkin switch now disabled with
+reason (`MainActivity.kt:561-567`, risk 3 UI half CLOSED), whitelist
+`.` prefix + console copy done, `key.pem` excluded from world backup
+(`Extras.kt:69`; `plugins/floodgate/` is not in the world zip at all),
+key never copied into Geyser folder and never logged — correct:
+same-server Geyser reads Floodgate's key itself, a spare copy in the
+Geyser folder is a documented failure cause. Do NOT "fix" by copying.
+
+### NEW BUG A (highest): NetherNet needs TCP 19132 too, app forwards UDP only
+Current Geyser (Bedrock 26.60+/NetherNet, default `transport:
+nethernet` in new configs) uses the Bedrock port over **both TCP
+(signaling/discovery) and UDP (gameplay)** — official Geyser setup:
+"Geyser uses it over both TCP and UDP; no other program can use the
+Geyser port over either protocol" (geysermc.org/wiki/geyser/setup).
+App assumes UDP-only everywhere: `PortForward.kt:36-39` mappings
+(25565 TCP + 19132 UDP), `PortForward.manualSteps` step 4,
+`MainActivity.kt:387,1272,1381` copy, Playit guidance
+`ServerEngine.kt:1371-1373,1678-1682` + `Installer.kt:963`
+("UDP tunnel to 19132"). LAN join unaffected; **outside Bedrock via
+Playit/port-forward/UPnP will likely fail or half-connect** if the
+installed Geyser generated a nethernet config. Fix (parent, code):
+add 19132 TCP mapping/manual step/UI copy; Playit guidance = TCP
+**and** UDP tunnels to 127.0.0.1:19132 (check Playit free 4-port
+budget: 25565 TCP + 19132 TCP + 19132 UDP + voice 24454 UDP = 4,
+exactly the free cap — voice then needs Premium or drop voice);
+first confirm on phone which `transport:` the generated
+`plugins/Geyser-Spigot/config.yml` actually has.
+
+### NEW BUG B: seed uses old `remote:` section; valid-but-wrong config never repaired
+`YamlGuard.kt:340-347` `GEYSER_SEED` writes `remote: auth-type:
+floodgate`; current Geyser renamed the section to `java:` (Geyser
+rewrites old files itself and recent builds auto-enable floodgate
+when the plugin is detected, so fresh installs probably survive —
+unproven on phone). Worse: seed is write-only-if-absent
+(`Installer.kt:407-408` Leaf, `:478-479` Fabric) and YamlGuard only
+re-seeds *broken* YAML (`YamlGuard.kt:318-328`). A valid existing
+config with `auth-type: online` (pre-seed install, user edit,
+migration that dropped the value) stays wrong forever: Bedrock
+players asked for a Java account, no log line explains it. Fix:
+on start, if config exists, parse/patch `java.auth-type` (and
+`bedrock.port`) to floodgate/19132, or at minimum log a plain
+warning when auth-type != floodgate; update seed to `java:`.
+
+### NEW BUG C: Bedrock download failure kills whole Leaf start
+`ServerEngine.kt:389` calls `Installer.ensureBedrock` unguarded;
+first-install `Net.download` throw (`Installer.kt:399-401`)
+propagates to the start catch (`ServerEngine.kt:739-743`) =>
+Phase.FAILED, Java server never boots. Offline first start with
+Bedrock ON (default) = dead app instead of Java-only + clear note.
+Fix: catch in ensureBedrock call site, log "Bedrock unavailable
+(download failed), Java still works", continue boot. Same shape
+check for Fabric mod install failure.
+
+### Still open from before
+- Risk 5 half: `.bak` exists but no auto-rollback — restore only
+  when live jar corrupt/missing (`Installer.kt:359-364`); a latest
+  Geyser that loads-but-breaks join has no in-app rollback.
+- Risk 7: per-Bedrock-player RAM/CPU still unmeasured.
+- No Bedrock join (LAN or outside) phone-verified yet. Gate stands.
+
+## Phone Bedrock join test checklist (concrete, in order)
+Pre: Leaf, Bedrock ON, cracked OFF first run, whitelist OFF,
+server Done in console; note Geyser/Floodgate versions from log.
+1. [ ] Inspect generated `plugins/Geyser-Spigot/config.yml`:
+       record `transport:`, `bedrock.port`, `java:`/`remote:`
+       `auth-type:` — decides Bug A/B severity. Screenshot it.
+2. [ ] LAN: second phone/Windows Bedrock (Microsoft account, NO
+       Java account), same Wi-Fi, Add Server = phone LAN IP,
+       port 19132. Expect: join <60s, name shows `.Name` in
+       console/tab, spawn, break/place, chat both ways, /list.
+3. [ ] Rejoin after server restart (key.pem reuse, no re-auth loop);
+       then Bedrock OFF restart => join must fail/timeout, ON
+       restart => join works from cache, airplane-mode ON restart
+       => still works (cached jars, Bug C not triggered).
+4. [ ] Airplane-mode FIRST install (clear Geyser jars or fresh
+       profile): Bedrock ON start must boot Java-only with clear
+       note, not FAILED (Bug C regression test).
+5. [ ] Whitelist ON: Bedrock blocked; add `.Name`; join works.
+       Cracked ON + Bedrock: join works, Easy warning visible.
+6. [ ] Outside Playit: create 25565 TCP + 19132 UDP (+19132 TCP if
+       step 1 says nethernet) tunnels to 127.0.0.1; friend on
+       mobile data (different network) joins Bedrock via app-shown
+       Bedrock address; Java friend joins simultaneously.
+7. [ ] Outside port-forward/UPnP: same friend via public IP:19132.
+8. [ ] Screen off 60 min (charging), Bedrock rejoin + Java rejoin.
+9. [ ] 1 Bedrock + 1 Java, 15 min explore new chunks: record TPS,
+       RSS, temp, disconnects (risk 7 numbers).
+10. [ ] Fabric repeat steps 2+5 once. NeoForge: switch greyed.
+Record per step: pass/fail, exact Bedrock error text, console lines.
