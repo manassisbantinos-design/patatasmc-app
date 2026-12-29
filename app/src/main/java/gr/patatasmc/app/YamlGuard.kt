@@ -75,9 +75,19 @@ object YamlGuard {
             if (line > 0) "$message (line $line)" else message
     }
 
+    // Real configs are KBs. A multi-MB "config" (log renamed, runaway
+    // plugin dump) must not be read whole into a phone heap already
+    // sharing RAM with the server: readBytes() on it can OOM-kill the
+    // app before the server even starts. Oversize is not provable
+    // corruption, so per the conservative rule above we skip it and
+    // leave the file exactly as-is (never delete what we cannot prove
+    // broken); Leaf/SnakeYAML will surface its own error if it is bad.
+    private const val MAX_VALIDATE_BYTES = 16L * 1024 * 1024
+
     /** Null = no provable corruption found. */
     fun validate(file: File): Issue? {
         if (!file.isFile) return null
+        if (file.length() > MAX_VALIDATE_BYTES) return null
         val bytes = try { file.readBytes() } catch (e: Exception) {
             return Issue(0, "cannot read file: ${e.message}")
         }
