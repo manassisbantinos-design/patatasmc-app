@@ -44,7 +44,7 @@ android {
     buildFeatures { viewBinding = true }
     androidResources {
         // Bundled Patatas Java/Leaf are already compressed; store raw.
-        noCompress += listOf("xz")
+        noCompress += listOf("xz", "jar")
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
