@@ -290,9 +290,22 @@ object Installer {
         sha256: String, size: Long
     ) {
         dest.parentFile?.mkdirs()
+        // Precheck: bundled Java+Leaf are ~120MB together; copying
+        // until ENOSPC left a huge .part and a cryptic failure.
+        val free = dest.parentFile?.usableSpace ?: 0L
+        if (free in 1 until size + 8L * 1024 * 1024)
+            throw IllegalStateException(
+                "not enough storage for bundled $asset: need about " +
+                    "${(size + 8L * 1024 * 1024) / (1024 * 1024)} MB free, " +
+                    "phone has ${free / (1024 * 1024)} MB free")
         val part = File(dest.parentFile, dest.name + ".part")
-        context.assets.open(asset).use { input ->
-            part.outputStream().buffered().use { input.copyTo(it) }
+        try {
+            context.assets.open(asset).use { input ->
+                part.outputStream().buffered().use { input.copyTo(it) }
+            }
+        } catch (e: Exception) {
+            part.delete() // never strand a partial bundled copy
+            throw e
         }
         if (part.length() != size || !sha256Ok(part, sha256)) {
             part.delete()

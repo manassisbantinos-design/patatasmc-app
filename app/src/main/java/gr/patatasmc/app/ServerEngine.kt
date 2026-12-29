@@ -2082,9 +2082,31 @@ object ServerEngine {
         // Keep the user's world/settings on later starts; only seed once,
         // then patch the keys the GUI controls.
         val lines = if (props.exists()) props.readLines().toMutableList() else mutableListOf()
+        // java.util.Properties also accepts "key : value" / "key value"
+        // and the LAST duplicate wins, so a hand-edited spaced line or
+        // a later duplicate would silently override the GUI value set
+        // on the first "key=" line. Match every spelling, drop dupes.
+        fun isKey(line: String, key: String): Boolean {
+            val t = line.trimStart()
+            if (t.startsWith("#") || t.startsWith("!")) return false
+            if (!t.startsWith(key)) return false
+            val rest = t.substring(key.length)
+            return rest.isEmpty() || rest[0] in "=:\t \u000c"
+        }
+        fun keyValue(line: String, key: String): String =
+            line.trimStart().substring(key.length)
+                .trimStart().removePrefix("=").removePrefix(":")
+                .trim()
         fun set(key: String, value: String) {
-            val idx = lines.indexOfFirst { it.startsWith("$key=") }
-            if (idx >= 0) lines[idx] = "$key=$value" else lines += "$key=$value"
+            val idx = lines.indexOfFirst { isKey(it, key) }
+            if (idx >= 0) {
+                lines[idx] = "$key=$value"
+                for (i in lines.lastIndex downTo idx + 1)
+                    if (isKey(lines[i], key)) lines.removeAt(i)
+            } else lines += "$key=$value"
+        }
+        fun seed(key: String, value: String) {
+            if (lines.none { isKey(it, key) }) lines += "$key=$value"
         }
         set("server-port", "25565")
         // Server name is only the MOTD. The world folder is pinned
@@ -2092,9 +2114,8 @@ object ServerEngine {
         // stale/blank level-name, across Easy/Advanced, name/engine/
         // version changes and APK install-over updates, so re-entry
         // never generates a new empty world beside the real one.
-        val recordedLevel = lines.firstOrNull {
-            it.startsWith("level-name=")
-        }?.substringAfter("=")?.trim()
+        val recordedLevel = lines.lastOrNull { isKey(it, "level-name") }
+            ?.let { keyValue(it, "level-name") }
         set("level-name",
             WorldStore.resolveLevelName(serverDir, recordedLevel, ::log))
         // config.name is free user text, but server.properties is
@@ -2127,8 +2148,7 @@ object ServerEngine {
         // Seed only: no GUI control for max-players, so an explicit
         // user edit in server.properties must survive restarts
         // (default 20 on first start, phone-friendly).
-        if (lines.none { it.startsWith("max-players=") })
-            lines += "max-players=20"
+        seed("max-players", "20")
         // View/render + simulation distance from the Advanced sliders
         // (defaults view 6 / simulation 3 chunks, phone-friendly).
         // The GUI is authoritative now, so both keys are written on
@@ -2141,8 +2161,7 @@ object ServerEngine {
         // Seed only: no GUI control, so a user-set spawn-protection
         // radius must survive restarts (0 on first start: kids'
         // friends can build at spawn, no op needed).
-        if (lines.none { it.startsWith("spawn-protection=") })
-            lines += "spawn-protection=0"
+        seed("spawn-protection", "0")
         // Phone watchdog: vanilla kills the server if one tick takes
         // max-tick-time (default 60s) -- world gen / Geyser startup on
         // a phone legitimately stalls longer (watchdog ERROR dump on
@@ -2153,8 +2172,7 @@ object ServerEngine {
         // Chunk writes off the main thread; safe on phone flash and a
         // standard Paper/Leaf recommendation. Only seed it: a user's
         // explicit sync-chunk-writes choice is preserved.
-        if (lines.none { it.startsWith("sync-chunk-writes=") })
-            lines += "sync-chunk-writes=false"
+        seed("sync-chunk-writes", "false")
         applyCompressionSettings(serverDir, lines)
         // Network compression boost toggle is authoritative (128 on,
         // vanilla 256 off); region LZ4 from compression v1 stays.
@@ -2194,11 +2212,20 @@ object ServerEngine {
             val marker = File(serverDir, ".patatasmc-compression-v1")
             if (marker.exists()) return
             fun setIfDefault(key: String, default: String, value: String) {
-                val idx = lines.indexOfFirst { it.startsWith("$key=") }
+                // Last duplicate is the effective Properties value.
+                val idx = lines.indexOfLast { line ->
+                    val t = line.trimStart()
+                    !t.startsWith("#") && !t.startsWith("!") &&
+                        t.startsWith(key) &&
+                        (t.length == key.length ||
+                            t[key.length] in "=:\t \u000c")
+                }
+                val current = if (idx >= 0) lines[idx].trimStart()
+                    .substring(key.length).trimStart()
+                    .removePrefix("=").removePrefix(":").trim() else null
                 when {
                     idx < 0 -> lines += "$key=$value"
-                    lines[idx].substringAfter("=").trim() == default ->
-                        lines[idx] = "$key=$value"
+                    current == default -> lines[idx] = "$key=$value"
                     // else: user chose something else, keep it.
                 }
             }
