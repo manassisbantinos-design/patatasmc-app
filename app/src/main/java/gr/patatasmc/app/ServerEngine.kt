@@ -2138,7 +2138,11 @@ object ServerEngine {
         set("view-distance", config.viewDistance.coerceIn(2, 32).toString())
         set("simulation-distance",
             config.simulationDistance.coerceIn(2, 32).toString())
-        set("spawn-protection", "0")
+        // Seed only: no GUI control, so a user-set spawn-protection
+        // radius must survive restarts (0 on first start: kids'
+        // friends can build at spawn, no op needed).
+        if (lines.none { it.startsWith("spawn-protection=") })
+            lines += "spawn-protection=0"
         // Phone watchdog: vanilla kills the server if one tick takes
         // max-tick-time (default 60s) -- world gen / Geyser startup on
         // a phone legitimately stalls longer (watchdog ERROR dump on
