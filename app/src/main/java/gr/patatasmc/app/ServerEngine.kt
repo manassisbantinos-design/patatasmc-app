@@ -1176,9 +1176,25 @@ object ServerEngine {
         // a newline smuggled into the Chunky line) would otherwise
         // run every extra line as its own console command. Keep
         // only the first non-blank line and say so in the log.
+        // Bound the paste before splitting: a multi-MB clipboard
+        // dump would otherwise be split into lines and written
+        // whole to the server stdin, stalling the console thread.
+        // 16k chars is far above any hand-typed command (long
+        // give/tellraw NBT included); longer input is a paste
+        // accident, so reject it whole instead of truncating a
+        // command into a different one.
+        if (command.length > 16384)
+            throw IllegalArgumentException(
+                "Command too long (${command.length} chars, max 16384)")
         val lines = command.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val single = lines.firstOrNull()
             ?: throw IllegalArgumentException("Empty command")
+        // Other control chars (NUL, ESC, ...) have no place in a
+        // console command and can corrupt the server terminal
+        // parsing; tab stays (argument separator).
+        if (single.any { it < ' ' && it != '\t' })
+            throw IllegalArgumentException(
+                "Command contains control characters")
         writer.write(single)
         writer.newLine()
         writer.flush()
