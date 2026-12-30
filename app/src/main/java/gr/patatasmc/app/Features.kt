@@ -9,6 +9,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
@@ -24,6 +25,33 @@ private fun armReadDeadline(client: Socket, deadlineNanos: Long) {
     val ms = (deadlineNanos - System.nanoTime()) / 1_000_000
     if (ms <= 0) throw SocketTimeoutException("read deadline exceeded")
     client.soTimeout = ms.coerceIn(1L, 10_000L).toInt()
+}
+
+/**
+ * Hard cap on one accepted connection's whole lifetime. The read
+ * deadline above does not cover writes: Socket has no write
+ * timeout, so a client that never reads (zero TCP window) blocks
+ * respond()/writePacket() forever and holds one of the 8 slots --
+ * 8 such clients lock the owner / a real join out. A watchdog
+ * closes the socket at the cap; closing from another thread
+ * unblocks a stuck write with SocketException. Caller sets the
+ * returned flag in its finally so a finished connection is left
+ * alone. Cap must exceed the 15s read deadline plus a slow
+ * Wi-Fi write of the small dashboard page / MOTD packet.
+ */
+private fun armConnectionCap(client: Socket, capMs: Long): AtomicBoolean {
+    val done = AtomicBoolean(false)
+    thread(isDaemon = true) {
+        try { Thread.sleep(capMs) } catch (_: Exception) {}
+        if (!done.get()) {
+            // shutdown first: plain close() does not reliably wake a
+            // thread blocked in write(); shutdown does (EPIPE).
+            try { client.shutdownInput() } catch (_: Exception) {}
+            try { client.shutdownOutput() } catch (_: Exception) {}
+            try { client.close() } catch (_: Exception) {}
+        }
+    }
+    return done
 }
 
 /**
@@ -124,6 +152,8 @@ object WebDashboard {
     }
 
     private fun handle(client: Socket) {
+        // 15s read deadline + 1s wrong-token throttle + write time.
+        val done = armConnectionCap(client, 30_000)
         try {
             client.soTimeout = 10_000
             val deadline = System.nanoTime() + 15_000_000_000L
@@ -197,6 +227,7 @@ object WebDashboard {
             respond(out, 200, page(null))
         } catch (_: Exception) {
         } finally {
+            done.set(true)
             try { client.close() } catch (_: Exception) {}
         }
     }
@@ -303,6 +334,8 @@ object WakeProxy {
 
     /** Returns true on a login attempt (wake), false for status ping. */
     private fun handle(client: Socket, serverName: String): Boolean {
+        // 15s read deadline + MOTD/pong write time.
+        val done = armConnectionCap(client, 25_000)
         try {
             client.soTimeout = 10_000
             val deadline = System.nanoTime() + 15_000_000_000L
@@ -350,6 +383,7 @@ object WakeProxy {
         } catch (_: Exception) {
             return false
         } finally {
+            done.set(true)
             try { client.close() } catch (_: Exception) {}
         }
     }
