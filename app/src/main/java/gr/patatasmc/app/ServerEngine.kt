@@ -1500,10 +1500,13 @@ object ServerEngine {
                     log("Playit setup did not finish after 5 tries; " +
                         "stopping setup retries (server and agent stay " +
                         "online). Press Connect free to try again.")
-                    setState(state.copy(claimPending = false, claimUrl = null))
+                    // Keep claimUrl + pending so button stays
+                    // "Finish Playit claim" while link is valid.
+                    if (state.claimUrl != null)
+                        setState(state.copy(claimPending = true))
                     break
                 }
-                val waitSec = minOf(30, 2 shl minOf(setupAttempt, 4))
+                val waitSec = minOf(60, 15 shl minOf(setupAttempt - 1, 2))
                 log("Playit setup retry in ${waitSec}s (agent stays online).")
                 var slept = 0
                 while (slept < waitSec * 1000 && playitWanted &&
@@ -1579,6 +1582,9 @@ object ServerEngine {
 
     @Volatile private var lastPlayitLine: String? = null
     @Volatile private var playitRepeat: Int = 0
+    @Volatile private var playitClaimLogAtMs: Long = 0
+    @Volatile private var playitErrorLogAtMs: Long = 0
+    @Volatile private var playitErrorSuppressed: Int = 0
 
     /** Static-musl Playit reads /etc/resolv.conf, which Android does not
      *  have (bionic uses netd), so DNS to api.playit.gg failed in a loop.
@@ -1601,6 +1607,37 @@ object ServerEngine {
     }
 
     private fun handlePlayitLine(line: String) {
+        val lower0 = line.lowercase()
+        val claim0 = Regex("https://playit\\.gg/claim/[A-Za-z0-9_-]+")
+            .find(line)?.value
+        // Phone 2026-12-30: setup CLI alternates two claim lines, so
+        // consecutive-only dedupe never fired and console flooded.
+        // One note per 5 min; state.claimUrl still updates for button.
+        if (claim0 != null || "open this link to finish" in lower0) {
+            if (claim0 != null && !state.playitClaimed && !playitSetupDone)
+                setState(state.copy(claimUrl = claim0, claimPending = true))
+            val now = System.currentTimeMillis()
+            if (now - playitClaimLogAtMs > 5 * 60_000L &&
+                !state.playitClaimed) {
+                playitClaimLogAtMs = now
+                log("[playit] Claim link ready — tap Finish Playit " +
+                    "claim (repeats hidden).")
+            }
+            return
+        }
+        // Repeated ClientError/Io code 103 while claim polling:
+        // show once a minute, count the rest.
+        if ("clienterror" in lower0 || "code: 103" in lower0) {
+            val now = System.currentTimeMillis()
+            if (now - playitErrorLogAtMs > 60_000L) {
+                val extra = if (playitErrorSuppressed > 0)
+                    " (+$playitErrorSuppressed repeats hidden)" else ""
+                playitErrorLogAtMs = now; playitErrorSuppressed = 0
+                log("[playit] Connection hiccup while claiming; " +
+                    "agent keeps retrying$extra.")
+            } else playitErrorSuppressed++
+            return
+        }
         if (line == lastPlayitLine) {
             playitRepeat++
             if (playitRepeat == 3) log("[playit] (same message repeating, hiding repeats)")
@@ -1996,6 +2033,10 @@ object ServerEngine {
                             line.contains("is not a supported") -> "floodgate-lang"
                         line.contains("io.netty.util.internal.MacAddress") -> "netty-mac"
                         line.contains("libdatachannel") ||
+                            line.contains(".jar//org.geysermc") ||
+                            line.contains("GeyserImpl.") ||
+                            line.contains("GeyserSpigotPlu") ||
+                            line.contains("bedrock.nethernet") ||
                             line.contains("LinuxLibc.detect") ||
                             line.contains("Platform.detectArch") ||
                             line.contains("Platform.loadExplicitLibrary") -> "datachannel"
@@ -2042,7 +2083,8 @@ object ServerEngine {
                     }
                     val trimmed = line.trimStart()
                     val isFrame = stackFrameRegex.matches(trimmed) ||
-                        stackMoreRegex.matches(trimmed)
+                        stackMoreRegex.matches(trimmed) ||
+                        trimmed.contains(".jar//")
                     if (isFrame) {
                         if (stackShown < 6) {
                             stackShown++
