@@ -49,6 +49,23 @@ object BackupManager {
         if (!File(liveWorld, "level.dat").isFile)
             throw IllegalStateException(
                 "No world to back up yet — start the server once first.")
+        // Fail before writing if storage clearly cannot hold the zip:
+        // without this, a backup on a nearly-full phone filled the
+        // last free bytes mid-zip (transient 0-free can corrupt
+        // concurrent writes) and only then failed. Estimate mirrors
+        // WorldImport.checkSpace (compressed ~half + 64 MB reserve);
+        // usableSpace 0 = unknown, never block on it. The in-zip
+        // check below is the hard guard if the estimate was low.
+        val worldBytes = folders.sumOf { (name, _) ->
+            File(serverDir, name).walkTopDown()
+                .filter { it.isFile }.sumOf { it.length() }
+        }
+        val freeBefore = backupsDir(context).usableSpace
+        if (freeBefore in 1 until worldBytes / 2 + 64L * 1024 * 1024)
+            throw IllegalStateException(
+                "Not enough free storage to back up this world safely " +
+                    "(${freeBefore / (1024 * 1024)} MB free). " +
+                    "Delete old backups or apps and try again.")
         // Write beside the final name and publish only a verified
         // zip: a crash/storage-full mid-backup used to leave a
         // corrupt .zip that the restore list happily offered.
@@ -73,7 +90,33 @@ object BackupManager {
                             file.relativeTo(folder).path
                                 .replace(File.separatorChar, '/')
                         zip.putNextEntry(ZipEntry(entryName))
-                        file.inputStream().use { it.copyTo(zip) }
+                        // Chunked copy with a periodic free-space
+                        // check, so even one huge file cannot fill
+                        // the phone to 0 before the backup aborts
+                        // (the catch below deletes the .part; the
+                        // live world is never touched).
+                        file.inputStream().buffered().use { input ->
+                            val buf = ByteArray(64 * 1024)
+                            var sinceCheck = 0L
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                zip.write(buf, 0, n)
+                                sinceCheck += n
+                                if (sinceCheck >= 16L * 1024 * 1024) {
+                                    sinceCheck = 0
+                                    val freeNow =
+                                        part.parentFile?.usableSpace ?: 0L
+                                    if (freeNow in 1 until 64L * 1024 * 1024)
+                                        throw IllegalStateException(
+                                            "Not enough free storage — " +
+                                                "backup cancelled, world " +
+                                                "untouched. Delete old " +
+                                                "backups or apps and " +
+                                                "try again.")
+                                }
+                            }
+                        }
                         zip.closeEntry()
                         entries++
                     }
