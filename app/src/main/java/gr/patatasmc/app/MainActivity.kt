@@ -873,8 +873,11 @@ class MainActivity : AppCompatActivity() {
         val info = DeviceInfo.read(this)
         device = info
         binding.deviceText.text = info.summary()
-        if (!Installer.isArm64()) {
-            binding.deviceText.text = "⚠ Not an ARM64 phone — server cannot run here.\n" + info.summary()
+        if (!Installer.isSupportedArm()) {
+            binding.deviceText.text = "⚠ Not an ARM phone — server cannot run here.\n" + info.summary()
+        } else if (Installer.isArm32Only()) {
+            binding.deviceText.text = "32-bit phone: ARM32 Java, heap max " +
+                "1536 MB, Leaf engine only (no Pumpkin).\n" + info.summary()
         }
         // RAM slider: 1 MB steps from the minimum up to ALL free RAM
         // (max-max, e.g. 1597 MB free -> slider max 1597 MB; warn, not block).
@@ -1092,8 +1095,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onStartClicked() {
-        if (!Installer.isArm64()) {
-            toast("This phone is not ARM64, the server cannot run here.")
+        if (!Installer.isSupportedArm()) {
+            toast("This phone is not ARM, the server cannot run here.")
             return
         }
         if (!Prefs.eulaAccepted(this)) {

@@ -23,6 +23,34 @@ object Installer {
     fun isArm64(): Boolean =
         Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
 
+    /** 64-bit CPU locked to a 32-bit OS (user request 2026-12-29):
+     *  SUPPORTED_ABIS has armeabi-v7a but no arm64-v8a. Such phones
+     *  run the ARM32 Java/native stack; heap is capped (32-bit
+     *  address space) and Pumpkin (no ARM32 build) is unavailable. */
+    fun isArm32Only(): Boolean =
+        !isArm64() && Build.SUPPORTED_ABIS.any { it == "armeabi-v7a" }
+
+    fun isSupportedArm(): Boolean = isArm64() || isArm32Only()
+
+    /** "arm64" / "arm32" for logs, markers and asset matching. */
+    fun archLabel(): String = if (isArm64()) "arm64" else "arm32"
+
+    /** Release-asset name match for this phone's Java runtime.
+     *  ARM32 must never pick an arm64/aarch64 tarball (it cannot
+     *  exec), and a bare "arm" substring would match "arm64". */
+    fun isJavaAssetForArch(name: String): Boolean {
+        val n = name.lowercase()
+        if (!n.endsWith(".tar.xz")) return false
+        return if (isArm64()) {
+            "arm64" in n || "aarch64" in n
+        } else {
+            "arm64" !in n && "aarch64" !in n &&
+                ("arm32" in n || "armeabi" in n || "armv7" in n ||
+                    "arm-v7" in n || "-arm." in n || "_arm_" in n ||
+                    "-arm-" in n)
+        }
+    }
+
     /** Returns the java executable, downloading/extracting the JRE if needed. */
     fun ensureJava(context: Context, javaVersion: Int, log: (String) -> Unit): File {
         val dir = Paths.runtimeDir(context, javaVersion)
@@ -46,7 +74,10 @@ object Installer {
         // still trusted (offline-safe) and stamped below.
         val markerValid =
             markerParts.getOrNull(0) == javaVersion.toString()
-        val javaForkMismatch = PatatasFork.javaEnabled &&
+        // Patatas Java bundled/fetched is ARM64-only today; on an
+        // ARM32 phone stock ARM32 Java is the correct runtime, not
+        // a "mismatch" to re-download forever.
+        val javaForkMismatch = isArm64() && PatatasFork.javaEnabled &&
             javaMarkerSource != PatatasFork.JAVA_REPO
         if (javaForkMismatch) log("[PatatasMC] Patatas Java enabled; " +
             "cached stock Java will not be reused, downloading fork…")
@@ -61,7 +92,8 @@ object Installer {
             findJava(dir)?.let { existing ->
             val home = javaHomeOf(existing)
             val libjvm = findLibjvm(home)
-            val libjava = listOf("lib/libjava.so", "lib/aarch64/libjava.so")
+            val libjava = listOf("lib/libjava.so", "lib/aarch64/libjava.so",
+                    "lib/arm/libjava.so")
                 .map { File(home, it) }.firstOrNull { it.isFile && it.length() > 0 }
             if (libjvm != null && libjava != null && existing.length() > 0) {
                 // 0.1.5: tar extraction does not preserve modes, leaving
@@ -118,7 +150,7 @@ object Installer {
         // is what actually boots even before the repo publishes a
         // release the app could download. Sha256-pinned; on any
         // failure fall through to Patatas repo, then stock.
-        if (javaVersion == PatatasFork.BUNDLED_JAVA_VERSION) {
+        if (isArm64() && javaVersion == PatatasFork.BUNDLED_JAVA_VERSION) {
             try {
                 val archive = File(Paths.downloadsDir(context),
                     PatatasFork.BUNDLED_JAVA_NAME)
@@ -151,7 +183,8 @@ object Installer {
             }
         }
 
-        log("[PatatasMC] Downloading Java $javaVersion for Android ARM64 (one time)…")
+        log("[PatatasMC] Downloading Java $javaVersion for Android " +
+            "${archLabel().uppercase()} (one time)…")
         val javaSources = buildList {
             if (PatatasFork.javaEnabled)
                 add(PatatasFork.JAVA_REPO to "jre$javaVersion")
@@ -165,8 +198,7 @@ object Installer {
                 val found = GitHubApi.releaseAssets(repo, tag)
                     .firstOrNull { asset ->
                         val name = asset.name.lowercase()
-                        name.endsWith(".tar.xz") && asset.size > 0 &&
-                            ("arm64" in name || "aarch64" in name) &&
+                        asset.size > 0 && isJavaAssetForArch(name) &&
                             // Patatas asset must also name this JRE
                             // version and carry a sha256; a stray
                             // jre25 tarball in a jre21 tag must not
@@ -177,7 +209,8 @@ object Installer {
                                         "java$javaVersion" in name)))
                     }
                 if (found != null) { foundAsset = found; assetSource = repo; break }
-                lastError = IllegalStateException("no arm64 tar.xz in $repo@$tag")
+                lastError = IllegalStateException(
+                    "no ${archLabel()} tar.xz in $repo@$tag")
             } catch (e: Exception) {
                 lastError = e
                 if (repo == PatatasFork.JAVA_REPO) log(
@@ -213,10 +246,11 @@ object Installer {
                 }
             }
             throw IllegalStateException(
-                "No Android ARM64 Java $javaVersion build found (${lastError?.message})")
+                "No Android ${archLabel().uppercase()} Java $javaVersion " +
+                    "build found (${lastError?.message})")
         }
         val asset = foundAsset ?: throw IllegalStateException(
-            "No Android ARM64 Java $javaVersion build found")
+            "No Android ${archLabel().uppercase()} Java $javaVersion build found")
         // Stock fallback identical to the cached runtime: reuse it
         // instead of re-downloading/re-extracting on every start
         // (Java 21 has no bundled Patatas build, so this is the
@@ -269,7 +303,8 @@ object Installer {
         if (java.length() <= 0) return false
         val home = javaHomeOf(java)
         if (findLibjvm(home) == null) return false
-        return listOf("lib/libjava.so", "lib/aarch64/libjava.so")
+        return listOf("lib/libjava.so", "lib/aarch64/libjava.so",
+                "lib/arm/libjava.so")
             .any { File(home, it).let { f -> f.isFile && f.length() > 0 } }
     }
 
@@ -297,8 +332,7 @@ object Installer {
         return downloads.listFiles()
             ?.filter {
                 it.isFile && it.length() > 0 &&
-                    it.name.contains("arm64") &&
-                    it.name.endsWith(".tar.xz") &&
+                    isJavaAssetForArch(it.name) &&
                     (it.name.contains("jre$javaVersion") ||
                         it.name.contains("java$javaVersion") ||
                         it.name.contains("-$javaVersion"))
@@ -1418,6 +1452,9 @@ object Installer {
 
     /** Pumpkin: native Rust server, official Android ARM64 binary (~225 MB). */
     fun ensurePumpkin(context: Context, log: (String) -> Unit): File {
+        if (isArm32Only()) throw IllegalStateException(
+            "Pumpkin has no ARM32 build. On this 32-bit phone use " +
+                "the Leaf engine instead.")
         val dest = File(Paths.binDir(context), "pumpkin")
         val marker = File(Paths.binDir(context), ".pumpkin-build")
         if (dest.isFile && dest.length() > 0) {
@@ -1456,6 +1493,17 @@ object Installer {
      * (and UDP + TCP tunnels to 19132 for Bedrock) in the Playit dashboard.
      */
     fun ensurePlayit(context: Context, log: (String) -> Unit): File {
+        // Playit publishes linux-armv7 as a glibc dynamic binary
+        // (interp /lib/ld-linux-armhf.so.3, verified 2026-12-30),
+        // unlike the static aarch64 build: it cannot run on
+        // Android bionic. Fail clear; LAN/port-forward still work.
+        if (isArm32Only() &&
+            Paths.bundledNative(context, "libplayit.so") == null) {
+            throw IllegalStateException(
+                "Playit has no Android ARM32 build (linux-armv7 is " +
+                    "glibc). Use same-Wi-Fi LAN or port-forward " +
+                    "25565 on this 32-bit phone.")
+        }
         // Bundled in jniLibs as libplayit.so (playit-linux-aarch64 v2.1.1,
         // sha256 99e3ad83...): nativeLibraryDir stays executable under
         // W^X, and this static ET_EXEC binary can never run via linker64
@@ -1475,9 +1523,11 @@ object Installer {
         // Fallback only: bundled daemon is the norm. Require the
         // daemon asset explicitly; playit-cli cannot run as playitd.
         val asset = assets.firstOrNull {
-            it.name.contains("aarch64") && it.name.contains("playitd")
+            it.name.contains("playitd") &&
+                if (isArm64()) it.name.contains("aarch64")
+                else it.name.contains("armv7")
         } ?: throw IllegalStateException(
-            "Playit daemon aarch64 build not found in latest release")
+            "Playit daemon ${archLabel()} build not found in latest release")
         Net.download(asset.url, dest, sha256 = asset.sha256, onProgress = log)
         dest.setExecutable(true, false)
         return dest

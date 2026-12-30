@@ -43,7 +43,16 @@ typedef void (*ExceptionDescribe_t)(void *);
  * like the java launcher. Without it (<=0.1.8) main() returning exited
  * the whole process and killed the server threads it had just started. */
 typedef int (*DestroyVM_t)(void *);
+#if defined(__aarch64__)
 __asm__(".globl _start\n_start:\n ldr x0, [sp]\n add x1, sp, 8\n bl main\n mov x8, 93\n svc 0\n");
+#elif defined(__arm__)
+/* ARM32: argc at [sp], argv at sp+4; main's return value stays in r0
+ * as the exit status, __NR_exit = 1 in r7. Built with -marm (see
+ * build-launcher.sh) so this ARM-state stub matches main. */
+__asm__(".globl _start\n_start:\n ldr r0, [sp]\n add r1, sp, #4\n bl main\n mov r7, #1\n svc 0\n");
+#else
+#error "unsupported architecture: need __aarch64__ or __arm__"
+#endif
 int main(int argc, char **argv) {
     if (argc < 5) { log2("usage: libjvmlauncher.so <libc++_shared.so> <libjvm.so> <main.Class> <opts...> -- <args...>",0); return 127; }
     if (argv[1][0] != '-' || argv[1][1] != 0) {

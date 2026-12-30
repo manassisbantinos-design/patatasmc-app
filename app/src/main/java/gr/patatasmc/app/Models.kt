@@ -106,13 +106,16 @@ data class DeviceInfo(
      * (3673 MB usable, 1597 MB free) this is 1024 MB. Going above it is
      * allowed, but warned about: Android may kill the server (out of memory).
      */
+    /** 32-bit OS: JVM address space caps usable heap ~1.5 GB. */
+    val heapCapMb: Int get() = if (abi == "armeabi-v7a") 1536 else 8192
+
     val recommendedServerRamMb: Int
         get() {
             val reserve = max(1024L, totalRamMb / 4)
             val byTotal = totalRamMb - reserve
             val byAvail = availRamMb - 512L
             val cap = min(byTotal, max(byAvail, 1024L))
-            return (cap / 256 * 256).toInt().coerceIn(512, 8192)
+            return (cap / 256 * 256).toInt().coerceIn(512, heapCapMb)
         }
 
     /**
@@ -123,7 +126,7 @@ data class DeviceInfo(
      * choose it and the UI warns (see [ramWarning]) instead of blocking.
      */
     val maxServerRamMb: Int
-        get() = availRamMb.toInt().coerceAtLeast(1)
+        get() = availRamMb.toInt().coerceIn(1, heapCapMb)
 
     /**
      * Easy mode automatic heap: 75% of currently free (maximum) RAM,
@@ -137,7 +140,7 @@ data class DeviceInfo(
      * big promise the phone cannot keep; Advanced keeps the slider.
      */
     val easyServerRamMb: Int
-        get() = (availRamMb * 3 / 4).toInt().coerceAtLeast(1)
+        get() = (availRamMb * 3 / 4).toInt().coerceIn(1, heapCapMb)
 
     /**
      * Easy mode automatic cores: all but one core (8 -> 7, 4 -> 3).
@@ -466,7 +469,10 @@ object Arm64Tuning {
      * Android build might not know -- e.g. removed UseNeon -- stops
      * the JVM starting; see ArmFeatures).
      */
-    fun jvmFlags(ramMb: Int, cores: Int, javaVersion: Int = 21): List<String> {
+    fun jvmFlags(
+        ramMb: Int, cores: Int, javaVersion: Int = 21,
+        is32Bit: Boolean = false
+    ): List<String> {
         // Thread caps for a phone: GC/JIT/ForkJoin/Netty pools sized
         // from the core slider but kept small -- every extra thread
         // fights the main tick thread for the big cores and heats
@@ -494,8 +500,11 @@ object Arm64Tuning {
             // RAM compression: 32-bit compressed oops (heap is
             // always far below the 32 GB limit on a phone) shrink
             // every object reference in the heap. Class pointers /
-            // object headers are version-gated just below.
-            "-XX:+UseCompressedOops",
+            // object headers are version-gated just below. On a
+            // 32-bit JVM references are already 32-bit and the
+            // compressed-oops/class-pointer/compact-header flags
+            // are LP64-only: passing them can kill the boot, so
+            // they are only added on ARM64 (see below).
             "-XX:+TieredCompilation",
             "-XX:+DisableExplicitGC",
             "-XX:+PerfDisableSharedMem",
@@ -513,10 +522,13 @@ object Arm64Tuning {
         // installed, not a guess. On 25, UseCompressedClassPointers
         // is deprecated (warning in the log every boot) and
         // already default/implied, so it is only passed below 25.
-        if (javaVersion >= 25) {
-            flags += "-XX:+UseCompactObjectHeaders"
-        } else {
-            flags += "-XX:+UseCompressedClassPointers"
+        if (!is32Bit) {
+            flags += "-XX:+UseCompressedOops"
+            if (javaVersion >= 25) {
+                flags += "-XX:+UseCompactObjectHeaders"
+            } else {
+                flags += "-XX:+UseCompressedClassPointers"
+            }
         }
         // Deliberately NOT set: -XX:ContendedPaddingWidth=64.
         // Default is 128 (verified PrintFlagsFinal). The flag
@@ -529,7 +541,8 @@ object Arm64Tuning {
         // line prefetch, exactly on the hot counters the tick
         // thread shares with GC/async pools. No measurement says
         // otherwise, so the HotSpot default stands.
-        if (ramMb >= 8192) {
+        // ZGC exists only on x86_64/aarch64 HotSpot; ARM32 = G1.
+        if (!is32Bit && ramMb >= 8192) {
             flags += "-XX:+UseZGC"
             // Generational is the only/default mode from Java 23; the
             // flag only exists (and is needed) on Java 21/22.

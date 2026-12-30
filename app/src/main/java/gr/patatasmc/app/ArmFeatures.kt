@@ -1,5 +1,6 @@
 package gr.patatasmc.app
 
+import android.os.Build
 import java.io.File
 
 /**
@@ -142,6 +143,13 @@ object ArmFeatures {
      * current set needs no gating (all present in 21 and 25).
      */
     fun jvmFlags(javaVersion: Int): List<String> {
+        // UseLSE/UseSVE/UseCRC32/UseSIMDForMemoryOps are aarch64
+        // HotSpot flags; on ARM32 they are unrecognized VM options
+        // and kill the boot. ARM32 cpuinfo also has a Features
+        // line (neon etc.), so this guard must come first.
+        if (Build.SUPPORTED_ABIS.none { it == "arm64-v8a" }) {
+            return emptyList()
+        }
         val f = detect()
         if (f.raw.isEmpty()) return emptyList()
         val flags = mutableListOf<String>()

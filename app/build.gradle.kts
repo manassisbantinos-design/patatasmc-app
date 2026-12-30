@@ -17,10 +17,13 @@ android {
         // Play Store requires a recent targetSdk, so a Play build would
         // need the jniLibs launcher route only; see docs/ARM64.md.
         targetSdk = 28
-        versionCode = 32
-        versionName = "0.3.5"
-        // ARM64 first: every supported phone runs the same native server stack.
-        ndk { abiFilters += listOf("arm64-v8a") }
+        versionCode = 33
+        versionName = "0.3.6"
+        // ARM64 + ARM32 (armeabi-v7a, 64-bit CPU locked to a
+        // 32-bit OS). Universal APK for now: ARM32 phones also
+        // download the bundled ARM64 JRE asset they never use
+        // (~38 MB); ABI splits are a later optimisation.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -69,3 +72,37 @@ tasks.withType<JavaCompile>().configureEach {
     options.isFork = false
     options.isIncremental = false
 }
+
+// ARM32 native binaries (libjvmlauncher/libc++_shared/
+// libjnidispatch/libplayit*) are committed as .b64 text under
+// src/main/jniLibs-b64/<abi>/ because the GitHub push path is
+// UTF-8-only; decode them into jniLibs before packaging. ARM64
+// binaries are already real files in jniLibs. No-op when the
+// b64 folder is absent (ARM64-only checkout still builds).
+val decodeJniLibsB64 = tasks.register("decodeJniLibsB64") {
+    val b64Root = layout.projectDirectory.dir("src/main/jniLibs-b64")
+    val jniRoot = layout.projectDirectory.dir("src/main/jniLibs")
+    inputs.dir(b64Root).withPropertyName("jniLibsB64").optional(true)
+    outputs.dir(jniRoot)
+    doLast {
+        val src = b64Root.asFile
+        if (!src.isDirectory) return@doLast
+        src.walkTopDown().filter { it.isFile && it.name.endsWith(".b64") }
+            .forEach { f ->
+                val rel = f.relativeTo(src).path.removeSuffix(".b64")
+                val out = jniRoot.file(rel).asFile
+                val bytes = java.util.Base64.getMimeDecoder()
+                    .decode(f.readText())
+                if (!out.isFile || out.length() != bytes.size.toLong()) {
+                    out.parentFile.mkdirs()
+                    out.writeBytes(bytes)
+                    logger.lifecycle(
+                        "decodeJniLibsB64: $rel (${bytes.size} bytes)")
+                }
+            }
+    }
+}
+tasks.matching {
+    it.name == "preBuild" ||
+        (it.name.startsWith("merge") && it.name.contains("JniLib"))
+}.configureEach { dependsOn(decodeJniLibsB64) }

@@ -348,10 +348,17 @@ object ServerEngine {
         // app restart -- otherwise setup/claim ran again in a loop.
         loadStoredPlayit(context)
         try {
-            if (!Installer.isArm64()) {
+            if (!Installer.isSupportedArm()) {
                 throw IllegalStateException(
-                    "This phone is not ARM64. PatatasMC needs a 64-bit ARM phone (almost all phones since 2016)."
+                    "This phone is not ARM. PatatasMC needs an ARM64 " +
+                        "phone, or a 32-bit ARM (armeabi-v7a) phone " +
+                        "with the Leaf engine."
                 )
+            }
+            if (Installer.isArm32Only()) {
+                log("[PatatasMC] 32-bit phone (armeabi-v7a): ARM32 " +
+                    "Java, heap capped at 1536 MB, Leaf only " +
+                    "(no Pumpkin ARM32 build).")
             }
             setState(state.copy(phase = Phase.PREPARING, error = null))
             WakeProxy.stop()
@@ -376,7 +383,8 @@ object ServerEngine {
                         context.applicationInfo.nativeLibraryDir,
                         File(javaHome, "lib").absolutePath,
                         File(javaHome, "lib/server").absolutePath,
-                        "/system/lib64"
+                        if (Installer.isArm64()) "/system/lib64"
+                        else "/system/lib"
                     ).joinToString(":")
                     env["PATATAS_JAVA_VERSION"] = config.javaVersion.toString()
                     val armFlags = ArmFeatures.jvmFlags(config.javaVersion)
@@ -384,8 +392,14 @@ object ServerEngine {
                         " (NEON/AES/SHA/CRC intrinsics auto-detected by JVM" +
                         if (armFlags.isEmpty()) "; no forced flags)"
                         else "; forced: ${armFlags.joinToString(" ")})")
+                    val effectiveRamMb = if (Installer.isArm32Only())
+                        config.ramMb.coerceAtMost(1536) else config.ramMb
+                    if (effectiveRamMb != config.ramMb) log(
+                        "[PatatasMC] Heap capped ${config.ramMb} -> " +
+                            "$effectiveRamMb MB (32-bit address space)")
                     val baseJvmFlags = Arm64Tuning.jvmFlags(
-                        config.ramMb, config.cores, config.javaVersion) +
+                        effectiveRamMb, config.cores, config.javaVersion,
+                        is32Bit = Installer.isArm32Only()) +
                         armFlags + listOf(
                         "-DPaper.IgnoreJavaVersion=true",
                         "-Djava.io.tmpdir=${Paths.tmpDir(context).absolutePath}",
@@ -604,7 +618,8 @@ object ServerEngine {
                         })
                     command = routes[route]
                     routeCount = routes.size
-                    log("Native ARM64 Java ${config.javaVersion} (no x86 emulation), " +
+                    log("Native ${Installer.archLabel().uppercase()} Java " +
+                        "${config.javaVersion} (no x86 emulation), " +
                         "${Arm64Tuning.gcName(config.ramMb)} tuned for ${config.ramMb} MB / ${config.cores} cores")
                     log("[PatatasMC] Patatas OpenJDK boost: CDS class cache + " +
                         "G1 conditional card marking + idle periodic GC " +
@@ -873,7 +888,9 @@ object ServerEngine {
             listOf("-cp", classPath) +
             (if (mainClass != null) listOf(mainClass) else emptyList()) + gameArgs
         routes += direct
-        routes += listOf("/system/bin/linker64") + direct
+        routes += listOf(
+            if (Installer.isArm64()) "/system/bin/linker64"
+            else "/system/bin/linker") + direct
         // Last-resort route without the CDS flags: if this Android
         // OpenJDK build ever rejects ArchiveClassesAtExit/
         // SharedArchiveFile at VM init, route fallback lands here
