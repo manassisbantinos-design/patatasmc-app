@@ -169,7 +169,25 @@ object SaveSlots {
     }
 
     fun list(context: Context): List<Slot> {
-        val dirs = savesDir(context).listFiles()
+        val saves = savesDir(context)
+        // A kill mid-create() leaves saves/slot-<stamp>/save.zip.tmp
+        // behind: catch only runs on Exception, not process death.
+        // list() hides it (no save.zip), so a world-sized orphan ate
+        // storage forever. Prune slot dirs with no save.zip whose
+        // newest file is >24h old; a create running now is fresh
+        // and stays untouched.
+        val staleBefore = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+        saves.listFiles()?.filter { it.isDirectory }?.forEach { dir ->
+            if (File(dir, "save.zip").isFile) return@forEach
+            val newest = dir.walkTopDown().filter { it.isFile }
+                .maxOfOrNull { it.lastModified() } ?: dir.lastModified()
+            if (newest in 1 until staleBefore &&
+                dir.canonicalPath.startsWith(
+                    saves.canonicalPath + File.separator)) {
+                dir.deleteRecursively()
+            }
+        }
+        val dirs = saves.listFiles()
             ?.filter { it.isDirectory } ?: return emptyList()
         return dirs.mapNotNull { dir ->
             val zip = File(dir, "save.zip")

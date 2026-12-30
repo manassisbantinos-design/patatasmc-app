@@ -23,6 +23,15 @@ object AtomicFiles {
     fun writeText(file: File, text: String) {
         val parent = file.parentFile ?: File(".")
         parent.mkdirs()
+        // A kill mid-write orphans the hidden tmp below forever
+        // (unique nanoTime name, nothing else ever lists it).
+        // Prune stale siblings for this file only; a fresh one is
+        // a concurrent write in progress and stays untouched.
+        val staleBefore = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+        parent.listFiles()?.forEach {
+            if (it.name.startsWith(".${file.name}.tmp-") &&
+                it.lastModified() in 1 until staleBefore) it.delete()
+        }
         val tmp = File(parent, ".${file.name}.tmp-${System.nanoTime()}")
         try {
             FileOutputStream(tmp).use { out ->
