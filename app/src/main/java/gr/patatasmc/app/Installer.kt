@@ -1323,11 +1323,21 @@ object Installer {
     private fun extractTarXz(archive: File, destDir: File) {
         destDir.mkdirs()
         val canonicalDest = destDir.canonicalPath
+        // Bounded extraction: the bundled JRE is 360 entries / 157 MiB
+        // (verified 2026-12-30), so these caps are >6x headroom, but a
+        // corrupt or hostile archive (stock JRE downloads may carry no
+        // sha256) must not fill the phone storage with an xz bomb.
+        var entries = 0
+        var extractedBytes = 0L
         archive.inputStream().buffered().use { raw ->
             XZCompressorInputStream(raw).use { xz ->
                 TarArchiveInputStream(xz).use { tar ->
                     var entry = tar.nextTarEntry
                     while (entry != null) {
+                        if (++entries > 20_000)
+                            throw IllegalStateException(
+                                "Java archive has implausibly many files. " +
+                                    "Extraction cancelled.")
                         val out = File(destDir, entry.name)
                         // Zip-slip guard: never write outside the runtime folder.
                         if (out.canonicalPath != canonicalDest &&
@@ -1338,18 +1348,42 @@ object Installer {
                         if (entry.isDirectory) {
                             out.mkdirs()
                         } else if (entry.isSymbolicLink) {
+                            // Symlink target must stay inside the runtime
+                            // folder too: an absolute/outside link would
+                            // let later entries (or the JVM) read/write
+                            // outside it. Real JRE links are relative
+                            // and internal (verified in bundled tar).
+                            val target = File(out.parentFile, entry.linkName)
+                            if (!target.canonicalPath.startsWith(
+                                    canonicalDest + File.separator)) {
+                                entry = tar.nextTarEntry
+                                continue
+                            }
                             out.parentFile?.mkdirs()
                             if (out.exists()) out.delete()
                             try {
                                 android.system.Os.symlink(entry.linkName, out.absolutePath)
                             } catch (_: Exception) {
                                 // Fall back to a copy of the target if present.
-                                val target = File(out.parentFile, entry.linkName)
                                 if (target.isFile) target.copyTo(out, overwrite = true)
                             }
                         } else {
                             out.parentFile?.mkdirs()
-                            out.outputStream().use { tar.copyTo(it) }
+                            // Count while streaming; never trust the
+                            // declared entry size alone.
+                            out.outputStream().buffered().use { output ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    val n = tar.read(buf)
+                                    if (n < 0) break
+                                    extractedBytes += n
+                                    if (extractedBytes > 1024L * 1024 * 1024)
+                                        throw IllegalStateException(
+                                            "Java archive expands past 1 GB. " +
+                                                "Extraction cancelled.")
+                                    output.write(buf, 0, n)
+                                }
+                            }
                         }
                         entry = tar.nextTarEntry
                     }

@@ -231,6 +231,12 @@ ${if (message != null) "<p><b>$message</b></p>" else ""}
  * protocol (handshake + status + login-start detection only).
  */
 object WakeProxy {
+    // Same cap as the dashboard: thread-per-connection was unbounded,
+    // so anyone who can reach 25565 while sleeping could pile up
+    // threads (each may allocate a 1 MB packet buffer) next to the
+    // app. A status ping needs 1; 8 is plenty. Excess is closed at
+    // accept, never queued -- a real join retries and wakes it.
+    private val slots = Semaphore(8)
     @Volatile private var socket: ServerSocket? = null
     val isRunning: Boolean get() = socket?.isClosed == false
 
@@ -243,12 +249,23 @@ object WakeProxy {
                 log("Server sleeping. Join the address to wake it up.")
                 while (!server.isClosed) {
                     val client = try { server.accept() } catch (_: Exception) { break }
-                    thread(isDaemon = true) {
-                        if (handle(client, serverName)) {
-                            log("Join attempt — waking the server…")
-                            stop()
-                            onWake()
+                    if (!slots.tryAcquire()) {
+                        try { client.close() } catch (_: Exception) {}
+                        continue
+                    }
+                    try {
+                        thread(isDaemon = true) {
+                            try {
+                                if (handle(client, serverName)) {
+                                    log("Join attempt — waking the server…")
+                                    stop()
+                                    onWake()
+                                }
+                            } finally { slots.release() }
                         }
+                    } catch (_: Throwable) {
+                        slots.release()
+                        try { client.close() } catch (_: Exception) {}
                     }
                 }
             } catch (e: Exception) {

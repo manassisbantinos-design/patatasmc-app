@@ -540,6 +540,27 @@ object GitHubApi {
     }
 }
 
+/**
+ * Remote filenames (Modrinth API) are untrusted: callers do
+ * File(pluginsDir, fileName), so "../x.jar" would write outside
+ * plugins/, and "|" / newlines corrupt the pipe-delimited managed
+ * markers in Installer. Keep only a plain basename, strip marker
+ * and control chars, cap length; fall back to "<slug>.jar".
+ */
+internal fun safeDownloadFileName(raw: String, slug: String): String {
+    val base = raw.substringAfterLast('/').substringAfterLast('\\')
+        .filter { it != '|' && !it.isISOControl() }
+        .trim().take(120).trim()
+    if (base.isBlank() || base == "." || base == ".." ||
+        base.startsWith(".")) {
+        val safeSlug = slug.filter {
+            it.isLetterOrDigit() || it == '-' || it == '_'
+        }.take(60).ifBlank { "download" }
+        return "$safeSlug.jar"
+    }
+    return base
+}
+
 object ModrinthApi {
     data class PluginFile(val fileName: String, val url: String, val sha512: String?)
 
@@ -596,7 +617,8 @@ object ModrinthApi {
             if (f.optBoolean("primary")) chosen = f
         }
         return PluginFile(
-            fileName = chosen.getString("filename"),
+            fileName = safeDownloadFileName(
+                chosen.optString("filename"), slug),
             url = chosen.getString("url"),
             sha512 = chosen.optJSONObject("hashes")?.optString("sha512")
                 ?.takeIf { it.isNotBlank() }
@@ -672,7 +694,8 @@ object ModrinthMods {
             if (f.optBoolean("primary")) chosen = f
         }
         return ModrinthApi.PluginFile(
-            chosen.getString("filename"), chosen.getString("url"),
+            safeDownloadFileName(chosen.optString("filename"), slug),
+            chosen.getString("url"),
             chosen.optJSONObject("hashes")?.optString("sha512")
                 ?.takeIf { it.isNotBlank() })
     }
