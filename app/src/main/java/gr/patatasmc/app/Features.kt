@@ -6,9 +6,25 @@ import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.util.concurrent.Semaphore
 import kotlin.concurrent.thread
+
+/**
+ * Total read deadline for one accepted connection. soTimeout alone
+ * is per-read inactivity: a slowloris dripping 1 byte every 9s
+ * held one of the 8 dashboard/wake slots forever, and 8 such
+ * clients locked the owner out despite the semaphore. Arming
+ * before every read caps the whole connection at the deadline
+ * (15s at both call sites; a real browser / Minecraft ping sends
+ * its head/handshake instantly).
+ */
+private fun armReadDeadline(client: Socket, deadlineNanos: Long) {
+    val ms = (deadlineNanos - System.nanoTime()) / 1_000_000
+    if (ms <= 0) throw SocketTimeoutException("read deadline exceeded")
+    client.soTimeout = ms.coerceIn(1L, 10_000L).toInt()
+}
 
 /**
  * Local web dashboard: manage the server from any browser on the same
@@ -88,10 +104,12 @@ object WebDashboard {
      * final unterminated line is returned like readLine() does.
      */
     private fun readBoundedLine(
-        reader: BufferedReader, maxChars: Int
+        reader: BufferedReader, maxChars: Int,
+        client: Socket, deadlineNanos: Long
     ): String? {
         val sb = StringBuilder()
         while (true) {
+            armReadDeadline(client, deadlineNanos)
             val c = reader.read()
             if (c < 0) return if (sb.isEmpty()) null else sb.toString()
             if (c == '\n'.code) {
@@ -108,8 +126,10 @@ object WebDashboard {
     private fun handle(client: Socket) {
         try {
             client.soTimeout = 10_000
+            val deadline = System.nanoTime() + 15_000_000_000L
             val reader = BufferedReader(InputStreamReader(client.getInputStream()))
-            val requestLine = readBoundedLine(reader, 8192) ?: return
+            val requestLine =
+                readBoundedLine(reader, 8192, client, deadline) ?: return
             val parts = requestLine.split(" ")
             if (parts.size < 2) return
             val method = parts[0]
@@ -117,7 +137,8 @@ object WebDashboard {
             var contentLength = 0
             var headers = 0
             while (true) {
-                val line = readBoundedLine(reader, 8192) ?: break
+                val line =
+                    readBoundedLine(reader, 8192, client, deadline) ?: break
                 if (line.isEmpty()) break
                 if (++headers > 64)
                     throw IllegalStateException("Too many HTTP headers")
@@ -129,6 +150,7 @@ object WebDashboard {
                 val buf = CharArray(contentLength)
                 var read = 0
                 while (read < contentLength) {
+                    armReadDeadline(client, deadline)
                     val n = reader.read(buf, read, contentLength - read)
                     if (n < 0) break
                     read += n
@@ -283,10 +305,11 @@ object WakeProxy {
     private fun handle(client: Socket, serverName: String): Boolean {
         try {
             client.soTimeout = 10_000
+            val deadline = System.nanoTime() + 15_000_000_000L
             val input = client.getInputStream()
             val out = client.getOutputStream()
             // Handshake packet: length, id 0, protocol, host, port, next state
-            val handshake = readPacket(input) ?: return false
+            val handshake = readPacket(input, client, deadline) ?: return false
             var pos = 0
             fun varInt(data: ByteArray): Int {
                 var result = 0; var shift = 0
@@ -310,7 +333,7 @@ object WakeProxy {
                 return true
             }
             // Status request -> sleeping MOTD, then ping/pong echo.
-            readPacket(input)
+            readPacket(input, client, deadline)
             // serverName is free user text: unescaped quotes/backslashes
             // made invalid JSON, so clients showed "can't connect"
             // instead of the sleeping MOTD.
@@ -318,7 +341,7 @@ object WakeProxy {
                 """"players":{"max":20,"online":0},""" +
                 """"description":{"text":"💤 ${jsonEscape(serverName)} is sleeping — join to wake it"}}"""
             writePacket(out, 0, json.toByteArray(Charsets.UTF_8), stringPrefix = true)
-            val ping = readPacket(input)
+            val ping = readPacket(input, client, deadline)
             if (ping != null && ping.size >= 9) {
                 val payload = ping.copyOfRange(1, 9)
                 writePacket(out, 1, payload, stringPrefix = false)
@@ -342,9 +365,12 @@ object WakeProxy {
         }
     }
 
-    private fun readVarInt(input: InputStream): Int? {
+    private fun readVarInt(
+        input: InputStream, client: Socket, deadlineNanos: Long
+    ): Int? {
         var result = 0; var shift = 0
         while (shift < 35) {
+            armReadDeadline(client, deadlineNanos)
             val b = input.read()
             if (b < 0) return null
             result = result or ((b and 0x7F) shl shift)
@@ -354,12 +380,15 @@ object WakeProxy {
         return null
     }
 
-    private fun readPacket(input: InputStream): ByteArray? {
-        val len = readVarInt(input) ?: return null
+    private fun readPacket(
+        input: InputStream, client: Socket, deadlineNanos: Long
+    ): ByteArray? {
+        val len = readVarInt(input, client, deadlineNanos) ?: return null
         if (len <= 0 || len > 1_000_000) return null
         val data = ByteArray(len)
         var read = 0
         while (read < len) {
+            armReadDeadline(client, deadlineNanos)
             val n = input.read(data, read, len - read)
             if (n < 0) return null
             read += n
