@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Decoded ARM32 .so files land here (see decodeJniLibsB64 below),
+// never in src/main/jniLibs: declaring the source jniLibs dir as a
+// task output overlaps the checked-in ARM64 .so files and the
+// mergeJniLibFolders inputs (app CI red since ARM32 commit 84efa2b,
+// last green 49a52d2).
+val generatedJniLibs = layout.buildDirectory.dir("generated/jniLibs-b64")
+
 android {
     namespace = "gr.patatasmc.app"
     compileSdk = 34
@@ -55,6 +62,12 @@ android {
         // under W^X) instead of loading them straight from the APK.
         jniLibs.useLegacyPackaging = true
     }
+    sourceSets {
+        getByName("main") {
+            // Decoded ARM32 binaries (decodeJniLibsB64 output).
+            jniLibs.srcDir(generatedJniLibs)
+        }
+    }
 }
 
 dependencies {
@@ -74,31 +87,34 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 // ARM32 native binaries (libjvmlauncher/libc++_shared/
-// libjnidispatch/libplayit*) are committed as .b64 text under
+// libjnidispatch) are committed as .b64 text under
 // src/main/jniLibs-b64/<abi>/ because the GitHub push path is
-// UTF-8-only; decode them into jniLibs before packaging. ARM64
-// binaries are already real files in jniLibs. No-op when the
-// b64 folder is absent (ARM64-only checkout still builds).
+// UTF-8-only; decode them into the generated jniLibs dir above
+// before packaging. ARM64 binaries are already real files in
+// src/main/jniLibs. No-op when the b64 folder is absent
+// (ARM64-only checkout still builds).
 val decodeJniLibsB64 = tasks.register("decodeJniLibsB64") {
     val b64Root = layout.projectDirectory.dir("src/main/jniLibs-b64")
-    val jniRoot = layout.projectDirectory.dir("src/main/jniLibs")
     inputs.dir(b64Root).withPropertyName("jniLibsB64").optional(true)
-    outputs.dir(jniRoot)
+    outputs.dir(generatedJniLibs)
     doLast {
         val src = b64Root.asFile
+        val dst = generatedJniLibs.get().asFile
+        // Start clean so a removed/renamed .b64 cannot leave a
+        // stale .so in the APK.
+        dst.deleteRecursively()
+        dst.mkdirs()
         if (!src.isDirectory) return@doLast
         src.walkTopDown().filter { it.isFile && it.name.endsWith(".b64") }
             .forEach { f ->
                 val rel = f.relativeTo(src).path.removeSuffix(".b64")
-                val out = jniRoot.file(rel).asFile
+                val out = File(dst, rel)
                 val bytes = java.util.Base64.getMimeDecoder()
                     .decode(f.readText())
-                if (!out.isFile || out.length() != bytes.size.toLong()) {
-                    out.parentFile.mkdirs()
-                    out.writeBytes(bytes)
-                    logger.lifecycle(
-                        "decodeJniLibsB64: $rel (${bytes.size} bytes)")
-                }
+                out.parentFile.mkdirs()
+                out.writeBytes(bytes)
+                logger.lifecycle(
+                    "decodeJniLibsB64: $rel (${bytes.size} bytes)")
             }
     }
 }
