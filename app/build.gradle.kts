@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -109,7 +111,9 @@ val decodeJniLibsB64 = tasks.register("decodeJniLibsB64") {
             .forEach { f ->
                 val rel = f.relativeTo(src).path.removeSuffix(".b64")
                 val out = File(dst, rel)
-                val bytes = java.util.Base64.getMimeDecoder()
+                // Imported above: bare java.util.* does not resolve
+                // in a Gradle Kotlin script (java = extension).
+                val bytes = Base64.getMimeDecoder()
                     .decode(f.readText())
                 out.parentFile.mkdirs()
                 out.writeBytes(bytes)
