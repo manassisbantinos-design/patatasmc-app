@@ -149,6 +149,20 @@ object BackupManager {
      * The just-written backup is newest, so it is never deleted.
      */
     fun pruneAutoBackups(context: Context, log: (String) -> Unit) {
+        // A crash/kill mid-backup leaves backups/*.zip.part behind:
+        // listBackups only shows .zip, and the next backup uses a
+        // new timestamped .part name, so orphans accumulated
+        // forever and ate storage. Delete only .part files older
+        // than a day, so a backup running right now (fresh .part)
+        // is never touched.
+        val staleBefore = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+        backupsDir(context).listFiles()
+            ?.filter { it.name.endsWith(".zip.part") &&
+                it.lastModified() in 1 until staleBefore }
+            ?.forEach { old ->
+                if (old.delete())
+                    log("Old incomplete backup removed: ${old.name}")
+            }
         val auto = listBackups(context).filter {
             it.name.startsWith("before-")
         }
