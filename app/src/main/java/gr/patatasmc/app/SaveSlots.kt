@@ -225,8 +225,15 @@ object SaveSlots {
             ZipOutputStream(tmp.outputStream().buffered()).use { zip ->
                 fun addTree(src: File, entryPrefix: String) {
                     if (!src.isDirectory) return
+                    val rootPath = src.canonicalPath
                     src.walkTopDown().filter { it.isFile }.forEach { f ->
-                        if (f.name == "session.lock") return@forEach
+                        // Same guard as BackupManager: never ship
+                        // locks/secrets, never follow a symlink out
+                        // of the world folder into the slot zip.
+                        if (f.name == "session.lock" ||
+                            f.name == "key.pem") return@forEach
+                        if (!f.canonicalPath.startsWith(
+                                rootPath + File.separator)) return@forEach
                         val rel = f.relativeTo(src).path
                             .replace(File.separatorChar, '/')
                         zip.putNextEntry(ZipEntry("$entryPrefix/$rel"))
@@ -329,6 +336,15 @@ object SaveSlots {
         val configStage = File(Paths.root(context), "slot-config-staging")
         configStage.deleteRecursively(); configStage.mkdirs()
         var stagedConfig = 0
+        // Only the config files create() writes, each capped:
+        // staging used to copy any patatasmc-slot/ entry with no
+        // size limit, so a crafted slot zip could fill storage
+        // (zip bomb) before the world install even started.
+        val allowedConfig = setOf(
+            "server.properties", "bukkit.yml", "spigot.yml",
+            "config/paper-global.yml",
+            "config/paper-world-defaults.yml",
+            "config/leaf-global.yml")
         ZipFile(slot.zip).use { zip ->
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
@@ -336,12 +352,24 @@ object SaveSlots {
                 if (e.isDirectory ||
                     !e.name.startsWith("patatasmc-slot/")) continue
                 val rel = e.name.removePrefix("patatasmc-slot/")
+                if (rel !in allowedConfig) continue
                 val out = File(configStage, rel)
                 if (!out.canonicalPath.startsWith(
                         configStage.canonicalPath + File.separator)) continue
                 out.parentFile?.mkdirs()
+                var copied = 0L
                 zip.getInputStream(e).use { input ->
-                    out.outputStream().use { input.copyTo(it) }
+                    out.outputStream().use { sink ->
+                        val buf = ByteArray(8192)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            copied += n
+                            require(copied <= 1_048_576L) {
+                                "Slot config $rel is too large" }
+                            sink.write(buf, 0, n)
+                        }
+                    }
                 }
                 stagedConfig++
             }
