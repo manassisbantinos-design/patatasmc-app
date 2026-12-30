@@ -527,6 +527,20 @@ object Installer {
         } catch (_: Exception) {}
     }
 
+    /** True only when the jar ensureLeaf just returned for
+     *  [mcVersion] really is Patatas Leaf (marker source = fork
+     *  repo). Version alone does not prove it: bundled 26.1.2 can
+     *  fail and fall back to a stock download / cached stock jar,
+     *  and a future Patatas release for another version must not
+     *  get the Ferrite javaagent on top of its built-in Ferrite. */
+    fun isPatatasLeafJar(context: Context, mcVersion: String): Boolean =
+        try {
+            val parts = File(Paths.serverDir(context), ".leaf-build")
+                .readText().trim().split('|')
+            parts.getOrNull(0) == mcVersion &&
+                parts.getOrNull(4) == PatatasFork.LEAF_REPO
+        } catch (_: Exception) { false }
+
     /** Returns the Leaf server jar for a Minecraft version. */
     fun ensureLeaf(context: Context, mcVersion: String, log: (String) -> Unit): File {
         val jar = File(Paths.serverDir(context), "server.jar")

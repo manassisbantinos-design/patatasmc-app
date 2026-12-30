@@ -476,10 +476,13 @@ object ServerEngine {
                             mainClass = Installer.jarMainClass(jar)
                             classPath = jar.absolutePath
                             cdsJar = jar
-                            // Stock Leaf (not bundled Patatas 26.1.2):
+                            // Stock Leaf only (marker source, not
+                            // version: 26.1.2 can fall back to stock,
+                            // other versions may get a Patatas jar):
                             // Ferrite FastMap via javaagent, no maven build.
                             if (config.boostFerriteCore &&
-                                config.mcVersion != "26.1.2") {
+                                !Installer.isPatatasLeafJar(
+                                    context, config.mcVersion)) {
                                 Installer.ensurePatatasAgent(context, ::log)?.let { agent ->
                                     extraJvm = listOf(
                                         "-javaagent:${agent.absolutePath}",
