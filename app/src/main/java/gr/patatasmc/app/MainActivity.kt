@@ -1793,13 +1793,36 @@ class MainActivity : AppCompatActivity() {
                         .setMessage("Only this save slot is deleted. " +
                             "Your current world is not touched.")
                         .setPositiveButton("Delete") { _, _ ->
-                            try {
-                                SaveSlots.delete(this, slot)
-                                ServerEngine.log(
-                                    "[PatatasMC] Save slot deleted: '${slot.name}'")
-                                toast("Save deleted")
-                            } catch (e: Exception) {
-                                toast("Delete failed: ${e.message}")
+                            // Re-check at confirm time (dialog chain
+                            // takes time; auto-wake/another world op
+                            // may have started) and delete off the UI
+                            // thread: deleteRecursively on a GB slot
+                            // froze the app (ANR) when run inline.
+                            if (serverBusyForWorldChange()) {
+                                toast("Stop the server first, then delete")
+                                return@setPositiveButton
+                            }
+                            if (importInProgress) {
+                                toast("A world operation is already running…")
+                                return@setPositiveButton
+                            }
+                            importInProgress = true
+                            toast("Deleting save…")
+                            CoroutineScope(Dispatchers.IO).launch {
+                                try {
+                                    SaveSlots.delete(this@MainActivity, slot)
+                                    ServerEngine.log(
+                                        "[PatatasMC] Save slot deleted: '${slot.name}'")
+                                    withContext(Dispatchers.Main) {
+                                        toast("Save deleted")
+                                    }
+                                } catch (e: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        toast("Delete failed: ${e.message}")
+                                    }
+                                } finally {
+                                    importInProgress = false
+                                }
                             }
                         }
                         .setNegativeButton("Cancel", null)
@@ -1819,6 +1842,10 @@ class MainActivity : AppCompatActivity() {
             .setTitle("✏ Rename save")
             .setView(input)
             .setPositiveButton("Rename") { _, _ ->
+                if (importInProgress) {
+                    toast("A world operation is already running…")
+                    return@setPositiveButton
+                }
                 try {
                     SaveSlots.rename(
                         this, slot, input.text.toString().trim())
