@@ -1882,14 +1882,34 @@ class MainActivity : AppCompatActivity() {
             .setTitle("World backups — restore or save to Drive")
             .setItems(labels) { _, which ->
                 when (which) {
-                    0 -> CoroutineScope(Dispatchers.IO).launch {
-                        try {
-                            BackupManager.backupWorld(this@MainActivity) { ServerEngine.log(it) }
-                            withContext(Dispatchers.Main) { toast("Backup saved") }
-                        } catch (e: Exception) {
-                            ServerEngine.log("Backup failed: ${e.message}")
-                            withContext(Dispatchers.Main) {
-                                toast("Backup failed: ${e.message}")
+                    0 -> {
+                        // Same guard as restore/load/import: zipping the
+                        // world while the server is saving it (or while
+                        // another world operation swaps folders) gives
+                        // an inconsistent snapshot that still verifies
+                        // as a valid zip. Two taps also raced the same
+                        // .part name. Stop first, one operation at a time.
+                        if (serverBusyForWorldChange()) {
+                            toast("Stop the server first, then back up")
+                            return@setItems
+                        }
+                        if (importInProgress) {
+                            toast("A world operation is already running…")
+                            return@setItems
+                        }
+                        importInProgress = true
+                        toast("Backing up world…")
+                        CoroutineScope(Dispatchers.IO).launch {
+                            try {
+                                BackupManager.backupWorld(this@MainActivity) { ServerEngine.log(it) }
+                                withContext(Dispatchers.Main) { toast("Backup saved") }
+                            } catch (e: Exception) {
+                                ServerEngine.log("Backup failed: ${e.message}")
+                                withContext(Dispatchers.Main) {
+                                    toast("Backup failed: ${e.message}")
+                                }
+                            } finally {
+                                importInProgress = false
                             }
                         }
                     }
