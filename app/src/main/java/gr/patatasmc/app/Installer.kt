@@ -163,9 +163,19 @@ object Installer {
         for ((repo, tag) in javaSources) {
             try {
                 val found = GitHubApi.releaseAssets(repo, tag)
-                    .firstOrNull { it.name.contains("arm64") &&
-                        it.name.endsWith(".tar.xz") &&
-                        (repo != PatatasFork.JAVA_REPO || it.sha256 != null) }
+                    .firstOrNull { asset ->
+                        val name = asset.name.lowercase()
+                        name.endsWith(".tar.xz") && asset.size > 0 &&
+                            ("arm64" in name || "aarch64" in name) &&
+                            // Patatas asset must also name this JRE
+                            // version and carry a sha256; a stray
+                            // jre25 tarball in a jre21 tag must not
+                            // boot a 1.21.x server on the wrong Java.
+                            (repo != PatatasFork.JAVA_REPO ||
+                                (asset.sha256 != null &&
+                                    ("jre$javaVersion" in name ||
+                                        "java$javaVersion" in name)))
+                    }
                 if (found != null) { foundAsset = found; assetSource = repo; break }
                 lastError = IllegalStateException("no arm64 tar.xz in $repo@$tag")
             } catch (e: Exception) {
@@ -175,9 +185,58 @@ object Installer {
                     "falling back to stock Android OpenJDK")
             }
         }
+        if (foundAsset == null) {
+            // Offline / both release APIs down: an intact cached
+            // stock runtime (the normal case for Java 21, which
+            // has no bundled Patatas build) must still boot. The
+            // fork-mismatch bypass above used to strand it and
+            // fail every offline start. Marker stays stock, so
+            // the next online start retries the Patatas source.
+            findJava(dir)?.takeIf { runtimeComplete(it) }?.let { java ->
+                if (!java.canExecute()) fixRuntimePermissions(dir)
+                log("[PatatasMC] Java $javaVersion download check " +
+                    "failed (${lastError?.message}); using cached " +
+                    "stock Java $javaVersion (not Patatas Java)")
+                return java
+            }
+            cachedJavaArchive(context, dir, javaVersion)?.let { archive ->
+                log("[PatatasMC] Java $javaVersion download check " +
+                    "failed (${lastError?.message}); re-extracting " +
+                    "cached stock archive ${archive.name}")
+                javaMarker.delete()
+                extractTarXz(archive, dir)
+                findJava(dir)?.takeIf { runtimeComplete(it) }?.let { java ->
+                    fixRuntimePermissions(dir)
+                    AtomicFiles.writeText(javaMarker,
+                        "$javaVersion|${archive.name}|${archive.length()}||")
+                    return java
+                }
+            }
+            throw IllegalStateException(
+                "No Android ARM64 Java $javaVersion build found (${lastError?.message})")
+        }
         val asset = foundAsset ?: throw IllegalStateException(
-            "No Android ARM64 Java $javaVersion build found (${lastError?.message})")
-        log("[PatatasMC] Java source: $assetSource (${asset.name})")
+            "No Android ARM64 Java $javaVersion build found")
+        // Stock fallback identical to the cached runtime: reuse it
+        // instead of re-downloading/re-extracting on every start
+        // (Java 21 has no bundled Patatas build, so this is the
+        // steady state for all 1.21.x versions until a Patatas
+        // jre21 release exists). Say "stock" plainly in the log.
+        if (assetSource != PatatasFork.JAVA_REPO && markerValid &&
+            markerParts.getOrNull(1) == asset.name &&
+            (asset.sha256 == null ||
+                markerParts.getOrNull(3).equals(asset.sha256, true))) {
+            findJava(dir)?.takeIf { runtimeComplete(it) }?.let { java ->
+                if (!java.canExecute()) fixRuntimePermissions(dir)
+                log("[PatatasMC] Patatas Java $javaVersion not " +
+                    "published yet; using cached stock Java " +
+                    "$javaVersion (${asset.name}, no download)")
+                return java
+            }
+        }
+        log("[PatatasMC] Java source: $assetSource (${asset.name})" +
+            if (assetSource == PatatasFork.JAVA_REPO) " (Patatas Java)"
+            else " (stock Android OpenJDK, not Patatas Java)")
         val archive = File(Paths.downloadsDir(context), asset.name)
         Net.download(asset.url, archive, sha256 = asset.sha256, expectedSize = asset.size, onProgress = log)
 
@@ -258,7 +317,7 @@ object Installer {
             val f = File(child, "bin/java")
             if (f.isFile && f.length() > 0) return f
         }
-        return dir.walkTopDown().firstOrNull {
+        return dir.walkRuntime().firstOrNull {
             it.isFile && it.name == "java" && it.parentFile?.name == "bin"
         }
     }
@@ -323,10 +382,58 @@ object Installer {
         }
     }
 
+    /** Patatas javaagent (Ferrite FastMap on stock Leaf, e.g. 26.3):
+     *  bundled asset -> server dir, sha256-pinned. Null if asset
+     *  absent (CI without agent) = stock Leaf, no crash. */
+    fun ensurePatatasAgent(context: Context, log: (String) -> Unit): File? {
+        val dest = File(Paths.serverDir(context), "patatas-agent.jar")
+        val sha = "e4f477bf44ab9033444240a949ed1a28449d560d16f055ad50662ffaf902cbc5"
+        if (dest.isFile && dest.length() == 152098L && sha256Ok(dest, sha)) return dest
+        return try {
+            try {
+                copyBundledAsset(context, "patatas/patatas-agent.jar", dest, sha, 152098L)
+            } catch (missing: Exception) {
+                // CI APK: binary assets are gitignored, so the agent
+                // ships base64 as a text asset (sha256-pinned below).
+                val b64 = context.assets.open("patatas-agent.jar.b64")
+                    .bufferedReader().use { it.readText() }
+                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                val part = File(dest.parentFile, dest.name + ".part")
+                part.writeBytes(bytes)
+                if (part.length() != 152098L || !sha256Ok(part, sha)) {
+                    part.delete()
+                    throw IllegalStateException("patatas-agent.jar.b64 failed size/sha256 verification")
+                }
+                if (dest.exists() && !dest.delete()) {
+                    part.delete()
+                    throw IllegalStateException("cannot replace ${dest.name}")
+                }
+                if (!part.renameTo(dest)) {
+                    part.copyTo(dest, overwrite = true); part.delete()
+                }
+            }
+            log("[PatatasMC] Patatas agent ready (Ferrite FastMap, stock Leaf)")
+            dest
+        } catch (e: Exception) {
+            log("[PatatasMC] Patatas agent unavailable (${e.message}); stock Leaf without Ferrite agent")
+            null
+        }
+    }
+
     fun javaHomeOf(javaExe: File): File = javaExe.parentFile!!.parentFile!!
 
+    /** walkTopDown that never descends into a symlinked folder:
+     *  the plain walk follows folder links, so a cyclic link pair
+     *  in an extracted runtime recurses until PATH_MAX and a
+     *  legacy outside link would be chmodded/searched as if it
+     *  were part of the runtime. */
+    private fun File.walkRuntime(): Sequence<File> =
+        walkTopDown().onEnter {
+            it == this || !java.nio.file.Files.isSymbolicLink(it.toPath())
+        }
+
     fun fixRuntimePermissions(dir: File) {
-        dir.walkTopDown().forEach { f ->
+        dir.walkRuntime().forEach { f ->
             if (f.isFile) {
                 f.setReadable(true, false)
                 if (f.parentFile?.name == "bin" || f.name.endsWith(".so")) {
@@ -340,7 +447,7 @@ object Installer {
     fun findLibjvm(javaHome: File): File? =
         listOf("lib/server/libjvm.so", "lib/aarch64/server/libjvm.so")
             .map { File(javaHome, it) }.firstOrNull { it.isFile && it.length() > 0 }
-            ?: javaHome.walkTopDown().firstOrNull {
+            ?: javaHome.walkRuntime().firstOrNull {
                 it.isFile && it.name == "libjvm.so" && it.length() > 0
             }
 
@@ -355,7 +462,7 @@ object Installer {
     fun findLibjli(javaHome: File): File? =
         listOf("lib/libjli.so", "lib/jli/libjli.so", "lib/aarch64/jli/libjli.so")
             .map { File(javaHome, it) }.firstOrNull { it.exists() }
-            ?: javaHome.walkTopDown().firstOrNull { it.isFile && it.name == "libjli.so" }
+            ?: javaHome.walkRuntime().firstOrNull { it.isFile && it.name == "libjli.so" }
 
     // Per-version Leaf cache index: mcVersion|fileName|size|sha256
     // per line, jars in downloads/leaf/. Switching version A -> B
@@ -404,27 +511,41 @@ object Installer {
             val size = markerParts[2].toLongOrNull() ?: -1
             if ((size <= 0 || jar.length() == size) &&
                 sha256Ok(jar, markerParts.getOrNull(3))) {
-                log("[PatatasMC] Using cached Leaf ${markerParts[1]} " +
-                    "for Minecraft $mcVersion (no download)")
+                log("[PatatasMC] Using cached Patatas Leaf " +
+                    "${markerParts[1]} for Minecraft $mcVersion " +
+                    "(no download)")
                 return jar
             }
             log("[PatatasMC] Cached server.jar incomplete " +
                 "(${jar.length() / (1024 * 1024)}/${size / (1024 * 1024)} MB), re-downloading…")
         }
-        // Saved jar for this version from an earlier switch.
+        // Saved jar for this version from an earlier switch. The
+        // fork check must use THIS entry's source, not the current
+        // marker's: the old global check returned a cached stock
+        // jar forever when switching away from bundled 26.1.2
+        // (marker = fork), and ignored a cached fork jar when the
+        // current marker was stock. A stock entry is kept as an
+        // offline/restore fallback below, but online it first gets
+        // a chance to upgrade to a published Patatas jar.
         val index = leafCacheIndex(context)
-        if (!leafForkMismatch) index[mcVersion]?.let { parts ->
-            val cached = File(leafCacheDir(context),
-                "$mcVersion-${parts[1]}")
-            val size = parts[2].toLongOrNull() ?: -1
-            if (isValidJar(cached) &&
-                (size <= 0 || cached.length() == size) &&
-                sha256Ok(cached, parts.getOrNull(3))) {
-                AtomicFiles.writeText(marker, parts.joinToString("|"))
-                log("[PatatasMC] Using cached Leaf ${parts[1]} " +
-                    "for Minecraft $mcVersion (no download)")
-                return cached
-            }
+        val indexParts = index[mcVersion]
+        val indexCached = indexParts?.let {
+            File(leafCacheDir(context), "$mcVersion-${it[1]}")
+        }
+        val indexValid = indexParts != null && indexCached != null &&
+            isValidJar(indexCached) &&
+            ((indexParts[2].toLongOrNull() ?: -1) <= 0 ||
+                indexCached.length() ==
+                    (indexParts[2].toLongOrNull() ?: -1)) &&
+            sha256Ok(indexCached, indexParts.getOrNull(3))
+        if (indexValid && indexParts != null && indexCached != null &&
+            (!PatatasFork.leafEnabled ||
+                indexParts.getOrNull(4) == PatatasFork.LEAF_REPO)) {
+            AtomicFiles.writeText(marker, indexParts.joinToString("|"))
+            log("[PatatasMC] Using cached Patatas Leaf " +
+                "${indexParts[1]} for Minecraft $mcVersion " +
+                "(no download)")
+            return indexCached
         }
         // Bundled Patatas Leaf (verified CI paperclip jar in APK
         // assets): preferred over any download for its Minecraft
@@ -483,13 +604,29 @@ object Installer {
             // corrupt jar that still opens as a zip must not boot
             // just because the API is unreachable.
             val markerSize = markerParts.getOrNull(2)?.toLongOrNull() ?: -1
-            if (!leafForkMismatch && markerParts.size >= 4 &&
+            // No fork-mismatch gate here: for the 8 non-bundled
+            // versions the cached jar is normally stock (no
+            // Patatas release published yet), and gating on fork
+            // source made every offline restart fail despite an
+            // intact sha256-verified jar on the phone.
+            if (markerParts.size >= 4 &&
                 markerParts[0] == mcVersion && isValidJar(jar) &&
                 (markerSize <= 0 || jar.length() == markerSize) &&
                 sha256Ok(jar, markerParts.getOrNull(3))) {
                 log("[PatatasMC] Leaf version check failed " +
-                    "(${e.message}); using cached ${markerParts[1]}")
+                    "(${e.message}); using cached ${markerParts[1]}" +
+                    if (leafForkMismatch)
+                        " (stock Leaf, not Patatas Leaf)" else "")
                 return jar
+            }
+            if (indexValid && indexParts != null &&
+                indexCached != null) {
+                AtomicFiles.writeText(marker,
+                    indexParts.joinToString("|"))
+                log("[PatatasMC] Leaf version check failed " +
+                    "(${e.message}); using cached ${indexParts[1]}" +
+                    " (stock Leaf, not Patatas Leaf)")
+                return indexCached
             }
             throw IllegalStateException(
                 "Leaf $mcVersion is not saved intact on this phone yet " +
@@ -497,6 +634,14 @@ object Installer {
                     "Connect once to download it; after that it is " +
                     "reused with no download.")
         }
+        // Name the source plainly: until leaf-<mc> releases are
+        // published, 8 of the 9 versions run stock Leaf, and the
+        // log must not let that look like Patatas Leaf.
+        val buildLabel = if (build.source == PatatasFork.LEAF_REPO)
+            "Patatas Leaf" else "stock Leaf (Patatas Leaf " +
+            "$mcVersion not published yet)"
+        log("[PatatasMC] Leaf $mcVersion source: $buildLabel " +
+            "(${build.fileName})")
         val cachedName = if (markerParts.size >= 4) markerParts[1]
             else markerParts.firstOrNull() ?: ""
         if (jar.isFile && cachedName == build.fileName &&
@@ -504,7 +649,8 @@ object Installer {
             sha256Ok(jar, build.sha256)
         ) {
             AtomicFiles.writeText(marker, "$mcVersion|${build.fileName}|${build.size}|${build.sha256}|${build.source}")
-            log("[PatatasMC] Using cached Leaf ${build.fileName} (no download)")
+            log("[PatatasMC] Using cached $buildLabel " +
+                "${build.fileName} (no download)")
             return jar
         }
         if (jar.isFile && cachedName == build.fileName && build.size > 0) {
@@ -534,7 +680,30 @@ object Installer {
                 } catch (_: Exception) {}
             }
         }
-        log("[PatatasMC] Downloading Leaf $mcVersion (${build.fileName})…")
+        // The exact build is already saved from an earlier switch
+        // (typical stock jar): restore it instead of downloading
+        // ~80 MB again just because the online fork check ran.
+        if (indexValid && indexParts != null && indexCached != null &&
+            indexParts[1] == build.fileName &&
+            indexParts.getOrNull(3).equals(build.sha256, true) &&
+            (build.size <= 0 || indexCached.length() == build.size)) {
+            if (jar.exists() && !jar.delete())
+                throw IllegalStateException(
+                    "cannot replace cached server.jar")
+            if (!indexCached.renameTo(jar)) {
+                indexCached.copyTo(jar, overwrite = true)
+                indexCached.delete()
+            }
+            index.remove(mcVersion)
+            saveLeafCacheIndex(context, index)
+            AtomicFiles.writeText(marker, "$mcVersion|${build.fileName}|${build.size}|${build.sha256}|${build.source}")
+            log("[PatatasMC] Restored cached $buildLabel " +
+                "${build.fileName} for Minecraft $mcVersion " +
+                "(no download)")
+            return jar
+        }
+        log("[PatatasMC] Downloading $buildLabel $mcVersion " +
+            "(${build.fileName})…")
         val downloaded = Net.download(
             build.url, jar, sha256 = build.sha256,
             expectedSize = build.size, onProgress = log
@@ -1329,9 +1498,73 @@ object Installer {
         // sha256) must not fill the phone storage with an xz bomb.
         var entries = 0
         var extractedBytes = 0L
+        val maxExtractedBytes = 1024L * 1024 * 1024
+        // Copy (hardlink / symlink fallback) counts toward the same
+        // cap: an uncounted copyTo of a near-1 GB target repeated
+        // per link entry would fill storage past the cap.
+        fun copyCounted(src: File, out: File) {
+            src.inputStream().buffered().use { input ->
+                out.outputStream().buffered().use { output ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        extractedBytes += n
+                        if (extractedBytes > maxExtractedBytes)
+                            throw IllegalStateException(
+                                "Java archive expands past 1 GB. " +
+                                    "Extraction cancelled.")
+                        output.write(buf, 0, n)
+                    }
+                }
+            }
+        }
         archive.inputStream().buffered().use { raw ->
-            XZCompressorInputStream(raw).use { xz ->
-                TarArchiveInputStream(xz).use { tar ->
+            // Memory limit (KB): without it a hostile xz header can
+            // demand a ~1.5 GB dictionary and OOM the app before
+            // any byte cap applies. Bundled JRE needs 9 MiB; the
+            // largest xz preset dictionary is 64 MiB.
+            XZCompressorInputStream(raw, false, 256 * 1024).use { xz ->
+                // Bound total decompressed tar bytes, not just bytes
+                // written: skipped entries (outside path, rejected
+                // link, non-regular) and pax/longname headers are
+                // decompressed by nextTarEntry without ever hitting
+                // the write cap, so one huge skipped entry could
+                // burn CPU unbounded. Slack covers tar headers and
+                // padding for 20k entries.
+                val bounded = object : java.io.FilterInputStream(xz) {
+                    private var total = 0L
+                    private val maxTotal =
+                        maxExtractedBytes + 64L * 1024 * 1024
+                    private fun add(n: Long) {
+                        if (n <= 0) return
+                        total += n
+                        if (total > maxTotal)
+                            throw IllegalStateException(
+                                "Java archive expands past 1 GB. " +
+                                    "Extraction cancelled.")
+                    }
+                    override fun read(): Int {
+                        val r = super.read()
+                        if (r >= 0) add(1)
+                        return r
+                    }
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        val n = super.read(b, off, len)
+                        if (n > 0) add(n.toLong())
+                        return n
+                    }
+                    override fun skip(n: Long): Long {
+                        if (n > maxTotal - total)
+                            throw IllegalStateException(
+                                "Java archive expands past 1 GB. " +
+                                    "Extraction cancelled.")
+                        val skipped = super.skip(n)
+                        add(skipped)
+                        return skipped
+                    }
+                }
+                TarArchiveInputStream(bounded).use { tar ->
                     var entry = tar.nextTarEntry
                     while (entry != null) {
                         if (++entries > 20_000)
@@ -1339,9 +1572,10 @@ object Installer {
                                 "Java archive has implausibly many files. " +
                                     "Extraction cancelled.")
                         val out = File(destDir, entry.name)
+                        val outCanonical = out.canonicalPath
                         // Zip-slip guard: never write outside the runtime folder.
-                        if (out.canonicalPath != canonicalDest &&
-                            !out.canonicalPath.startsWith(canonicalDest + File.separator)) {
+                        if (outCanonical != canonicalDest &&
+                            !outCanonical.startsWith(canonicalDest + File.separator)) {
                             entry = tar.nextTarEntry
                             continue
                         }
@@ -1353,9 +1587,28 @@ object Installer {
                             // let later entries (or the JVM) read/write
                             // outside it. Real JRE links are relative
                             // and internal (verified in bundled tar).
+                            // Also reject self/ancestor links: a link
+                            // to its own parent folder makes later
+                            // walkTopDown() permission fixing recurse
+                            // through it until PATH_MAX.
+                            // Absolute linkNames must be rejected
+                            // outright, not canonical-checked:
+                            // File(parent, "/etc") concatenates in
+                            // Java (canonical = parent/etc, inside),
+                            // so the check passed while Os.symlink
+                            // created a link to the real /etc
+                            // (verified in a local tar test).
                             val target = File(out.parentFile, entry.linkName)
-                            if (!target.canonicalPath.startsWith(
-                                    canonicalDest + File.separator)) {
+                            val targetCanonical = target.canonicalPath
+                            val parentCanonical = File(outCanonical)
+                                .parentFile?.canonicalPath ?: canonicalDest
+                            if (entry.linkName.startsWith("/") ||
+                                !targetCanonical.startsWith(
+                                    canonicalDest + File.separator) ||
+                                targetCanonical == outCanonical ||
+                                parentCanonical == targetCanonical ||
+                                parentCanonical.startsWith(
+                                    targetCanonical + File.separator)) {
                                 entry = tar.nextTarEntry
                                 continue
                             }
@@ -1365,9 +1618,31 @@ object Installer {
                                 android.system.Os.symlink(entry.linkName, out.absolutePath)
                             } catch (_: Exception) {
                                 // Fall back to a copy of the target if present.
-                                if (target.isFile) target.copyTo(out, overwrite = true)
+                                if (target.isFile) copyCounted(target, out)
                             }
-                        } else {
+                        } else if (entry.isLink) {
+                            // Hardlink: linkName is archive-root
+                            // relative. Never create it as a link
+                            // (an outside target must not be
+                            // reachable) and never as an empty file
+                            // (the old else-branch did that, silently
+                            // corrupting the runtime); copy the
+                            // already-extracted inside target, counted.
+                            val target = File(destDir, entry.linkName)
+                            if (!entry.linkName.startsWith("/") &&
+                                target.canonicalPath.startsWith(
+                                    canonicalDest + File.separator) &&
+                                target.isFile) {
+                                out.parentFile?.mkdirs()
+                                copyCounted(target, out)
+                            }
+                        } else if (entry.linkFlag.toInt() in
+                            listOf(0, '0'.code, '7'.code, 'S'.code)) {
+                            // Regular file only (incl. contiguous and
+                            // old-GNU sparse; pax sparse arrives as
+                            // '0'). FIFO/device/socket entries fall
+                            // through and are skipped, not written
+                            // as regular files.
                             out.parentFile?.mkdirs()
                             // Count while streaming; never trust the
                             // declared entry size alone.
@@ -1377,7 +1652,7 @@ object Installer {
                                     val n = tar.read(buf)
                                     if (n < 0) break
                                     extractedBytes += n
-                                    if (extractedBytes > 1024L * 1024 * 1024)
+                                    if (extractedBytes > maxExtractedBytes)
                                         throw IllegalStateException(
                                             "Java archive expands past 1 GB. " +
                                                 "Extraction cancelled.")

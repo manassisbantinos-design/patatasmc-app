@@ -92,6 +92,20 @@ object ServerEngine {
     @Volatile private var playitGeneration: Int = 0
     @Volatile private var playitSupervisorAlive: Boolean = false
     private val playitLock = Any()
+    // Setup (claim) revival: after setup gives up (5 tries) the
+    // daemon + supervisor stay alive, so startPlayit() used to
+    // return early and "Press Connect free to try again" did
+    // nothing -- stale claim link, no claim_exchange polling, claim
+    // could never complete until a full Stop. Remember the live
+    // daemon's setup params so Connect/Play can relaunch setup
+    // against the same daemon.
+    private class PlayitSetupParams(
+        val cli: File?, val socket: File, val secret: File,
+        val home: File, val process: Process, val generation: Int
+    )
+    @Volatile private var playitSetupParams: PlayitSetupParams? = null
+    @Volatile private var playitSetupAlive: Boolean = false
+    @Volatile private var playitSetupOwner: Process? = null
     // Atomic claim for the preparing/download window: the old phase
     // check-then-set let two start threads both pass and race the same
     // server.jar.part (checksum mismatch / ENOENT, phone 2026-12-24).
@@ -109,7 +123,7 @@ object ServerEngine {
      *  launcher failures, not bind/EULA/world errors. */
     @Volatile private var serverStartedLoading: Boolean = false
     @Volatile private var serverFatalReason: String? = null
-    @Volatile private var lastClaimUrlLogged: String? = null
+    @Volatile private var lastClaimUrlSeen: String? = null
     // Auto TPS view monitor state.
     @Volatile private var autoTpsGeneration: Int = 0
     @Volatile private var expectingTpsLine: Boolean = false
@@ -448,6 +462,17 @@ object ServerEngine {
                             mainClass = Installer.jarMainClass(jar)
                             classPath = jar.absolutePath
                             cdsJar = jar
+                            // Stock Leaf (not bundled Patatas 26.1.2):
+                            // Ferrite FastMap via javaagent, no maven build.
+                            if (config.boostFerriteCore &&
+                                config.mcVersion != "26.1.2") {
+                                Installer.ensurePatatasAgent(context, ::log)?.let { agent ->
+                                    extraJvm = listOf(
+                                        "-javaagent:${agent.absolutePath}",
+                                        "-Dpatatas.ferrite-fastmap=true")
+                                    log("[PatatasMC] Ferrite agent on stock Leaf ${config.mcVersion}")
+                                }
+                            }
                         }
                         Engine.FABRIC -> {
                             val jar = Installer.ensureFabric(context, config.mcVersion, ::log)
@@ -1191,13 +1216,28 @@ object ServerEngine {
             ?: throw IllegalArgumentException("Empty command")
         // Other control chars (NUL, ESC, ...) have no place in a
         // console command and can corrupt the server terminal
-        // parsing; tab stays (argument separator).
-        if (single.any { it < ' ' && it != '\t' })
+        // parsing; tab stays (argument separator). isISOControl
+        // also covers DEL and the C1 range (incl. NEL U+0085),
+        // which a plain `it < ' '` check missed; U+2028/U+2029
+        // are line separators some terminals split on, and the
+        // bidi overrides / BOM would only spoof the echoed log
+        // line. ZWJ (U+200D) stays: emoji in say/tellraw need it.
+        if (single.any {
+                (it.isISOControl() && it != '\t') ||
+                    it == '\u2028' || it == '\u2029' || it == '\uFEFF' ||
+                    it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069'
+            })
             throw IllegalArgumentException(
                 "Command contains control characters")
-        writer.write(single)
-        writer.newLine()
-        writer.flush()
+        // Same lock as the auto-TPS probe: UI, dashboard thread
+        // and stop can all send at once, and unsynchronised
+        // write/newLine/flush triples interleave into merged or
+        // split console lines.
+        synchronized(writer) {
+            writer.write(single)
+            writer.newLine()
+            writer.flush()
+        }
         log("> $single")
         if (lines.size > 1)
             log("[PatatasMC] Ignored ${lines.size - 1} extra line(s): " +
@@ -1264,14 +1304,49 @@ object ServerEngine {
     private fun startPlayit(context: Context) {
         loadStoredPlayit(context)
         var generation = 0
+        var supervisorStarted = false
+        var revive: PlayitSetupParams? = null
         synchronized(playitLock) {
             playitWanted = true
-            if (playitSupervisorAlive) return
-            playitSupervisorAlive = true
-            // Capture inside the lock: stopPlayit() bumps the
-            // generation under the same lock (Stop->Start race).
-            generation = playitGeneration
+            if (playitSupervisorAlive) {
+                // Daemon alive but the setup thread gave up while
+                // still unclaimed: relaunch setup against the same
+                // daemon instead of dead-ending on a stale claim
+                // link. Generation/process identity checks keep a
+                // Stop->Start race from reviving stale setup (the
+                // supervisor finally-block spawns the new
+                // generation in that case).
+                val params = playitSetupParams
+                if (!playitSetupDone && !playitSetupAlive && params != null &&
+                    params.generation == playitGeneration &&
+                    params.process === playitProcess && params.process.isAlive) {
+                    playitSetupAlive = true
+                    playitSetupOwner = params.process
+                    revive = params
+                }
+            } else {
+                playitSupervisorAlive = true
+                supervisorStarted = true
+                // Capture inside the lock: stopPlayit() bumps the
+                // generation under the same lock (Stop->Start race).
+                generation = playitGeneration
+            }
         }
+        revive?.let { params ->
+            log("Playit setup: retrying claim (agent stayed online).")
+            // Drop the stale link from the dead setup run (keep
+            // pending so the service stays): the button then waits
+            // for and auto-opens the fresh link instead of sending
+            // the user back to the expired claim page.
+            if (state.claimUrl != null)
+                setState(state.copy(claimUrl = null, claimPending = true))
+            thread(name = "playit-setup") {
+                try { runPlayitSetup(context, params) }
+                finally { finishPlayitSetup(params.process) }
+            }
+            return
+        }
+        if (!supervisorStarted) return
         thread(name = "playit-supervisor") {
             var attempt = 0
             try {
@@ -1436,7 +1511,56 @@ object ServerEngine {
         // Setup loop runs beside the daemon: claim can take minutes
         // (sign-up in browser), so no short kill. 30 min cap restarts
         // setup only, with a fresh link; daemon stays online.
-        val setupThread = if (cli != null && !playitSetupDone) thread(name = "playit-setup") {
+        val setupParams = PlayitSetupParams(
+            cli, socket, secret, home, process, generation)
+        playitSetupParams = setupParams
+        val setupThread = if (!playitSetupDone) {
+            synchronized(playitLock) {
+                playitSetupAlive = true
+                playitSetupOwner = process
+            }
+            thread(name = "playit-setup") {
+                try { runPlayitSetup(context, setupParams) }
+                finally { finishPlayitSetup(process) }
+            }
+        } else null
+
+        val code = process.waitFor()
+        if (playitProcess === process) playitProcess = null
+        setState(state.copy(playitOnline = false))
+        playitCliProcess?.destroyForcibly()
+        setupThread?.join(3000)
+        if (playitWanted && generation == playitGeneration)
+            log("Playit agent exited (code $code).")
+    }
+
+    /** Clear the setup-alive flag only if this daemon still owns
+     *  it: an old setup thread finishing after a daemon restart
+     *  must not mark the new daemon's setup dead (that would let
+     *  Connect free spawn a duplicate setup CLI). */
+    private fun finishPlayitSetup(owner: Process) {
+        synchronized(playitLock) {
+            if (playitSetupOwner === owner) playitSetupAlive = false
+        }
+    }
+
+    /** Claim setup loop for one daemon lifetime. Also relaunched
+     *  by startPlayit() after it gave up, while the daemon lives. */
+    private fun runPlayitSetup(context: Context, params: PlayitSetupParams) {
+        val process = params.process
+        val generation = params.generation
+        val socket = params.socket
+        val secret = params.secret
+        val home = params.home
+        // Resolve again on revival: cli may have been missing when
+        // the daemon started, and Connect free must still retry.
+        val cli = params.cli ?: Installer.ensurePlayitCli(context, ::log)
+        if (cli == null) {
+            log("Playit setup unavailable: bundled playit-cli missing; " +
+                "agent stays online. Press Connect free to retry.")
+            return
+        }
+        run {
             var setupAttempt = 0
             while (playitWanted && generation == playitGeneration &&
                 process.isAlive && !playitSetupDone) {
@@ -1514,18 +1638,14 @@ object ServerEngine {
                     Thread.sleep(250); slept += 250
                 }
             }
-        } else null
-
-        val code = process.waitFor()
-        if (playitProcess === process) playitProcess = null
-        setState(state.copy(playitOnline = false))
-        playitCliProcess?.destroyForcibly()
-        setupThread?.join(3000)
-        if (playitWanted && generation == playitGeneration)
-            log("Playit agent exited (code $code).")
+        }
     }
 
     private fun markPlayitClaimed() {
+        // IPC "running" events call this repeatedly: once claimed,
+        // do not rewrite prefs / re-notify listeners every event.
+        if (playitSetupDone && state.playitClaimed && !state.claimPending &&
+            state.claimUrl == null) return
         val already = playitSetupDone && state.playitClaimed && !state.claimPending
         playitSetupDone = true
         appContext?.let { Prefs.savePlayitClaimed(it, true) }
@@ -1548,6 +1668,10 @@ object ServerEngine {
         if (playitIpcConfirmed) return
         val existing = state.playitAddress
         if (existing != null && existing != address) return
+        if (existing == address && state.playitClaimed && !state.claimPending) {
+            playitSetupDone = true
+            return
+        }
         val changed = state.playitAddress != address
         playitSetupDone = true
         appContext?.let { Prefs.savePlayitAddress(it, address) }
@@ -1580,8 +1704,17 @@ object ServerEngine {
         stopPlayit()
     }
 
-    @Volatile private var lastPlayitLine: String? = null
-    @Volatile private var playitRepeat: Int = 0
+    // Playit log dedupe state. Daemon stdout and setup-CLI stdout
+    // call handlePlayitLine concurrently, so every check-and-set
+    // below runs under playitLogLock (volatile alone let both
+    // threads pass a throttle check and double-log, and lost
+    // suppressed-count increments).
+    private val playitLogLock = Any()
+    private val playitClaimRegex =
+        Regex("https://playit\\.gg/claim/[A-Za-z0-9_-]+")
+    private val playitDigitsRegex = Regex("\\d+")
+    /** Normalized line -> [lastLoggedMs, suppressedSince]. */
+    private val playitLineSeen = HashMap<String, LongArray>()
     @Volatile private var playitClaimLogAtMs: Long = 0
     @Volatile private var playitErrorLogAtMs: Long = 0
     @Volatile private var playitErrorSuppressed: Int = 0
@@ -1607,18 +1740,26 @@ object ServerEngine {
     }
 
     private fun handlePlayitLine(line: String) {
-        val lower0 = line.lowercase()
-        val claim0 = Regex("https://playit\\.gg/claim/[A-Za-z0-9_-]+")
-            .find(line)?.value
+        synchronized(playitLogLock) { handlePlayitLineLocked(line) }
+    }
+
+    private fun handlePlayitLineLocked(line: String) {
+        val lower = line.lowercase()
+        val claim = playitClaimRegex.find(line)?.value
         // Phone 2026-12-30: setup CLI alternates two claim lines, so
         // consecutive-only dedupe never fired and console flooded.
-        // One note per 5 min; state.claimUrl still updates for button.
-        if (claim0 != null || "open this link to finish" in lower0) {
-            if (claim0 != null && !state.playitClaimed && !playitSetupDone)
-                setState(state.copy(claimUrl = claim0, claimPending = true))
+        // One note per 5 min (immediately for a fresh link, so a
+        // re-issued claim is never silently swallowed); state is
+        // only re-notified when the link/pending flag changes.
+        if (claim != null || "open this link to finish" in lower) {
+            val isNewLink = claim != null && claim != lastClaimUrlSeen
+            if (claim != null) lastClaimUrlSeen = claim
+            if (claim != null && !state.playitClaimed && !playitSetupDone &&
+                (state.claimUrl != claim || !state.claimPending))
+                setState(state.copy(claimUrl = claim, claimPending = true))
             val now = System.currentTimeMillis()
-            if (now - playitClaimLogAtMs > 5 * 60_000L &&
-                !state.playitClaimed) {
+            if (!state.playitClaimed &&
+                (isNewLink || now - playitClaimLogAtMs > 5 * 60_000L)) {
                 playitClaimLogAtMs = now
                 log("[playit] Claim link ready — tap Finish Playit " +
                     "claim (repeats hidden).")
@@ -1627,7 +1768,7 @@ object ServerEngine {
         }
         // Repeated ClientError/Io code 103 while claim polling:
         // show once a minute, count the rest.
-        if ("clienterror" in lower0 || "code: 103" in lower0) {
+        if ("clienterror" in lower || "code: 103" in lower) {
             val now = System.currentTimeMillis()
             if (now - playitErrorLogAtMs > 60_000L) {
                 val extra = if (playitErrorSuppressed > 0)
@@ -1638,33 +1779,34 @@ object ServerEngine {
             } else playitErrorSuppressed++
             return
         }
-        if (line == lastPlayitLine) {
-            playitRepeat++
-            if (playitRepeat == 3) log("[playit] (same message repeating, hiding repeats)")
-            return
-        }
-        lastPlayitLine = line; playitRepeat = 0
-        // Claim URL is a bearer link: never put it in log/console
-        // screenshots. UI opens it from state.claimUrl directly.
-        log("[playit] " + line.replace(
-            Regex("https://playit\\.gg/claim/[A-Za-z0-9_-]+"),
-            "https://playit.gg/claim/<hidden>"))
-        val lower = line.lowercase()
+        // State effects before log dedupe: a repeat whose log line
+        // is suppressed must still apply claimed/address parsing.
         if (!state.playitClaimed && ("already claimed" in lower ||
                 "already setup" in lower || "already set up" in lower ||
                 "already registered" in lower || "agent is claimed" in lower)) {
             markPlayitClaimed()
         }
-        val claim = Regex("https://playit\\.gg/claim/[A-Za-z0-9_-]+").find(line)?.value
-        if (claim != null && !state.playitClaimed && !playitSetupDone) {
-            val isNew = claim != state.claimUrl
-            setState(state.copy(claimUrl = claim, claimPending = true))
-            if (isNew && claim != lastClaimUrlLogged) {
-                lastClaimUrlLogged = claim
-                log("Open the Playit claim link once to connect the free tunnel.")
-            }
-        }
         parsePlayitAddressFromText(line)?.let { recordPlayitAddress(it) }
+        // Normalized repeat suppression (60s): consecutive-only
+        // dedupe missed A/B/A/B alternation and lines that differ
+        // only by timestamp/retry count. Digits and the claim code
+        // are folded into the key; the log itself never carries
+        // the claim URL (bearer link, screenshot-safe).
+        val key = line.lowercase()
+            .replace(playitClaimRegex, "<claim>")
+            .replace(playitDigitsRegex, "#").trim()
+        val now = System.currentTimeMillis()
+        val seen = playitLineSeen[key]
+        if (seen != null && now - seen[0] < 60_000L) {
+            seen[1]++
+            return
+        }
+        val extra = if (seen != null && seen[1] > 0)
+            " (+${seen[1]} repeats hidden)" else ""
+        if (playitLineSeen.size > 64) playitLineSeen.clear()
+        playitLineSeen[key] = longArrayOf(now, 0)
+        log("[playit] " + line.replace(playitClaimRegex,
+            "https://playit.gg/claim/<hidden>") + extra)
     }
 
     /**
@@ -1909,16 +2051,22 @@ object ServerEngine {
                     voice != state.playitVoiceAddress
                 lastPlayitBedrockTcpAddress = bedrockTcp
                 playitSetupDone = true
-                appContext?.let {
-                    Prefs.savePlayitPortAddresses(it, java, bedrock, voice)
+                // Repeated identical snapshots must not rewrite
+                // prefs / re-notify UI+service listeners each time.
+                if (changed || !state.playitClaimed || state.claimPending ||
+                    state.claimUrl != null ||
+                    state.address != (java ?: state.lanAddress)) {
+                    appContext?.let {
+                        Prefs.savePlayitPortAddresses(it, java, bedrock, voice)
+                    }
+                    setState(state.copy(
+                        playitAddress = java,
+                        playitBedrockAddress = bedrock,
+                        playitVoiceAddress = voice,
+                        address = java ?: state.lanAddress,
+                        playitClaimed = true, claimPending = false,
+                        claimUrl = null))
                 }
-                setState(state.copy(
-                    playitAddress = java,
-                    playitBedrockAddress = bedrock,
-                    playitVoiceAddress = voice,
-                    address = java ?: state.lanAddress,
-                    playitClaimed = true, claimPending = false,
-                    claimUrl = null))
                 if (changed) log(
                     "Playit tunnels: Java ${java ?: if (
                         wrongProtoOnly("25565", "tcp"))
@@ -1944,7 +2092,7 @@ object ServerEngine {
             // No tunnel yet: lifecycle tells us claimed vs waiting.
             when {
                 line.contains("\"waiting_for_secret\"") ->
-                    if (!state.playitClaimed)
+                    if (!state.playitClaimed && !state.claimPending)
                         setState(state.copy(claimPending = true))
                 line.contains("\"running\"") && playitSetupDone ->
                     markPlayitClaimed()
@@ -1961,6 +2109,17 @@ object ServerEngine {
         synchronized(playitLock) {
             playitWanted = false
             playitGeneration++
+        }
+        // Fresh claim on next Connect: stale dedupe timestamps
+        // would swallow its first claim/error notes, and stale
+        // setup params must never revive against a dead daemon.
+        playitSetupParams = null
+        synchronized(playitLogLock) {
+            playitLineSeen.clear()
+            playitClaimLogAtMs = 0
+            playitErrorLogAtMs = 0
+            playitErrorSuppressed = 0
+            lastClaimUrlSeen = null
         }
         playitCliProcess?.let { cli ->
             processPid(cli)?.let { signalPid(it, 9) }
@@ -2003,6 +2162,14 @@ object ServerEngine {
             // and always show ERROR / exception / Caused by lines.
             var stackShown = 0
             var stackHidden = 0
+            // Geyser libdatachannel run state: once the specific
+            // native-lib failure is seen, swallow that stack's
+            // frames only, until the first non-frame line. The old
+            // per-line match on any "org.geysermc" / "GeyserImpl." /
+            // "bedrock.nethernet" line erased every later Geyser
+            // stack (join/auth/bind errors) from the console too.
+            var datachannelRun = false
+            var datachannelRuns = 0
             val harmlessNotesShown = mutableSetOf<String>()
             fun flushStackNote() {
                 if (stackHidden > 0) {
@@ -2012,17 +2179,91 @@ object ServerEngine {
                 }
                 stackShown = 0
             }
+            fun isStackFrame(trimmed: String): Boolean =
+                stackFrameRegex.matches(trimmed) ||
+                    stackMoreRegex.matches(trimmed)
             try {
                 process.inputStream.bufferedReader().forEachLine { raw ->
                     // Strip ANSI colour codes: they can split the
                     // "Done (...)" line so status never left
                     // Downloading/preparing while the server was up.
                     val line = raw.replace(ansiRegex, "")
+                    val trimmed = line.trimStart()
+                    val frame = isStackFrame(trimmed)
+                    // Geyser NetherNet native-lib failure (Android
+                    // bionic libc / no Android libdatachannel build):
+                    // collapse THAT stack to one plain note. Only
+                    // specific loader markers count, and a non-frame
+                    // line must also read as a failure -- a normal
+                    // Geyser INFO/WARN line is never swallowed, and
+                    // the note must not claim Bedrock join works:
+                    // with NetherNet down it may not (join unverified).
+                    val datachannelMarker =
+                        line.contains("libdatachannel") ||
+                            line.contains("LinuxLibc.detect") ||
+                            line.contains("Platform.detectArch") ||
+                            line.contains("Platform.loadExplicitLibrary") ||
+                            line.contains("NetherNet is not available") ||
+                            line.contains("NetherNet will not start") ||
+                            line.contains("WebRTC native library") ||
+                            line.contains("Cannot identify the JVM's libc")
+                    val errorHeader = line.contains("ERROR") ||
+                        line.contains("SEVERE") ||
+                        trimmed.startsWith("Caused by:") ||
+                        trimmed.startsWith("Suppressed:")
+                    val datachannelFailure = frame ||
+                        line.contains("UnsatisfiedLink") ||
+                        line.contains("NoClassDefFound") ||
+                        line.contains("fail", ignoreCase = true) ||
+                        line.contains("unable", ignoreCase = true) ||
+                        line.contains("could not", ignoreCase = true) ||
+                        line.contains("unsupported", ignoreCase = true) ||
+                        line.contains("not supported", ignoreCase = true) ||
+                        line.contains("not available", ignoreCase = true) ||
+                        line.contains("will not start", ignoreCase = true) ||
+                        line.contains("cannot identify", ignoreCase = true)
+                    if (datachannelRun) {
+                        if (frame) return@forEachLine
+                        // Same failure stays collapsed: its cause
+                        // chain, and its exception header after the
+                        // WARN header that opened the run (otherwise
+                        // the run ended there and a second note
+                        // printed). Any other line ends the run and
+                        // shows below (fail-open if threads
+                        // interleave mid-stack).
+                        if (datachannelMarker &&
+                            (trimmed.startsWith("Caused by:") ||
+                                trimmed.startsWith("Suppressed:")))
+                            return@forEachLine
+                        if (datachannelMarker && datachannelFailure &&
+                            !errorHeader)
+                            return@forEachLine
+                        if (!(errorHeader && datachannelMarker))
+                            datachannelRun = false
+                    }
+                    if (datachannelMarker && datachannelFailure) {
+                        if (!datachannelRun) {
+                            flushStackNote()
+                            datachannelRun = true
+                            datachannelRuns++
+                            log(if (datachannelRuns == 1)
+                                "[PatatasMC] Geyser NetherNet native " +
+                                    "library unsupported on Android; " +
+                                    "stack hidden (full log: " +
+                                    "logs/latest.log). If Bedrock join " +
+                                    "fails, this is likely why."
+                            else "[PatatasMC] Geyser native-lib stack " +
+                                "hidden again (full log: logs/latest.log).")
+                        }
+                        // ERROR/SEVERE/Caused by headers still show;
+                        // only their frames collapse via the run above.
+                        if (!errorHeader) return@forEachLine
+                    }
                     // Harmless known warnings (phone-verified boot):
                     // offline-mode banner, Floodgate language, Netty
-                    // MAC, Geyser libdatachannel native-lib frames.
-                    // Collapse each to one plain note per boot; real
-                    // ERROR / Caused by lines are never matched here.
+                    // MAC. Collapse each to one plain note per boot;
+                    // real ERROR / SEVERE / Caused by lines are never
+                    // matched here.
                     val harmlessNote = when {
                         line.contains("SERVER IS RUNNING IN OFFLINE") ||
                             line.contains("will make no attempt to authenticate") ||
@@ -2032,19 +2273,14 @@ object ServerEngine {
                         line.contains("[floodgate]") &&
                             line.contains("is not a supported") -> "floodgate-lang"
                         line.contains("io.netty.util.internal.MacAddress") -> "netty-mac"
-                        line.contains("libdatachannel") ||
-                            line.contains(".jar//org.geysermc") ||
-                            line.contains("GeyserImpl.") ||
-                            line.contains("GeyserSpigotPlu") ||
-                            line.contains("bedrock.nethernet") ||
-                            line.contains("LinuxLibc.detect") ||
-                            line.contains("Platform.detectArch") ||
-                            line.contains("Platform.loadExplicitLibrary") -> "datachannel"
                         else -> null
                     }
-                    if (harmlessNote != null &&
-                        !line.contains("ERROR") &&
+                    if (harmlessNote != null && !errorHeader &&
                         !line.contains("Caused by")) {
+                        // A non-frame line ends any stack run: flush
+                        // its hidden count before this note, in order,
+                        // instead of merging it into the next stack.
+                        if (!frame) flushStackNote()
                         if (harmlessNotesShown.add(harmlessNote)) {
                             log(when (harmlessNote) {
                                 "offline" -> "[PatatasMC] Offline mode is on " +
@@ -2052,11 +2288,8 @@ object ServerEngine {
                                     "or AuthMe if the address is public."
                                 "floodgate-lang" -> "[PatatasMC] Floodgate " +
                                     "language warning hidden; Bedrock still works."
-                                "netty-mac" -> "[PatatasMC] Netty MAC-address " +
+                                else -> "[PatatasMC] Netty MAC-address " +
                                     "warning hidden; networking still works."
-                                else -> "[PatatasMC] Geyser datachannel native " +
-                                    "library unsupported on Android; Bedrock " +
-                                    "join still works."
                             })
                         }
                         return@forEachLine
@@ -2074,6 +2307,7 @@ object ServerEngine {
                         // OSHI/JNA hardware-probe frames only: the
                         // surrounding crash/stop lines still show, so
                         // a real crash reason is never hidden.
+                        if (!frame) flushStackNote()
                         if (!systemReportNoteShown) {
                             systemReportNoteShown = true
                             log("[PatatasMC] Harmless SystemReport/OSHI warning " +
@@ -2081,11 +2315,13 @@ object ServerEngine {
                         }
                         return@forEachLine
                     }
-                    val trimmed = line.trimStart()
-                    val isFrame = stackFrameRegex.matches(trimmed) ||
-                        stackMoreRegex.matches(trimmed) ||
-                        trimmed.contains(".jar//")
-                    if (isFrame) {
+                    // Frame = "at ...(...)" / "... N more" only. The
+                    // old trimmed.contains(".jar//") also classed any
+                    // ERROR/INFO header naming a jar path as a frame:
+                    // after 6 frames it was hidden outright and never
+                    // reached Done/boot tracking below. Real jar//
+                    // frames already match stackFrameRegex.
+                    if (frame) {
                         if (stackShown < 6) {
                             stackShown++
                             log(line)
@@ -2122,8 +2358,11 @@ object ServerEngine {
                         startAutoTpsMonitor()
                     }
                 }
-                flushStackNote()
             } catch (_: Exception) {
+            } finally {
+                // Even if the reader dies mid-stack, report how many
+                // frames were hidden instead of dropping the count.
+                flushStackNote()
             }
         }
     }
