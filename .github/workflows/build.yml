@@ -36,12 +36,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p app/src/main/assets/patatas /tmp/patatas-artifacts/java /tmp/patatas-artifacts/leaf
-          gh run download 52552145163 --repo manassisbantinos-design/patatas-java --name patatas-java-jre25-aarch64-unmodified --dir /tmp/patatas-artifacts/java && gh run download 52555151047 --repo manassisbantinos-design/patatas-leaf --name patatas-leaf-paperclip --dir /tmp/patatas-artifacts/leaf
+          gh run download 52552145163 --repo manassisbantinos-design/patatas-java --name patatas-java-jre25-aarch64-unmodified --dir /tmp/patatas-artifacts/java && gh run download 52859359556 --repo manassisbantinos-design/patatas-leaf --name patatas-leaf-26.3 --dir /tmp/patatas-artifacts/leaf
           cp /tmp/patatas-artifacts/java/jre25-arm64-20261229-release.tar.xz app/src/main/assets/patatas/
-          mv /tmp/patatas-artifacts/leaf/leaf-upstream/leaf-server/build/libs/leaf-paperclip-26.1.2.local-SNAPSHOT.jar app/src/main/assets/patatas/patatas-leaf-26.1.2.jar
+          mv /tmp/patatas-artifacts/leaf/leaf-upstream/leaf-server/build/libs/leaf-paperclip-26.3.local-SNAPSHOT.jar app/src/main/assets/patatas/patatas-leaf-26.3.jar
           cd app/src/main/assets/patatas
           echo "89ed1859b7d69ecfb45581b7c83a0077bc75fe1bbe2bc8a0e5b3a7d07212b0da  jre25-arm64-20261229-release.tar.xz" | sha256sum -c -
-          echo "99b6ff5ccb1abc07710edec4e35d48b45dd3b334a6a6dca88315b2542956173a  patatas-leaf-26.1.2.jar" | sha256sum -c -
+          echo "5b44684dfc874d93370e2b81ca379922f30b940963da85332dc1f1977bde4922  patatas-leaf-26.3.jar" | sha256sum -c -
           ls -lh
       - name: Build debug APK
         run: |
