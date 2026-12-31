@@ -446,7 +446,11 @@ object LeafApi {
             val entry = arr.optJSONObject(i) ?: continue
             val v = entry.optJSONObject("version") ?: entry
             val id = v.optString("id").trim()
-            if (id.isEmpty()) continue
+            // The id becomes mcVersion, which callers interpolate
+            // into cache filenames ("fabric-$mcVersion.jar",
+            // "$mcVersion-<leaf jar>") and pipe markers: a remote
+            // id with "/" or "|" must never reach those sinks.
+            if (!isSafeVersionSegment(id)) continue
             val javaMin = v.optJSONObject("java")?.optJSONObject("version")
                 ?.optInt("minimum", 0)?.takeIf { it > 0 }
                 ?: inferJavaMinimum(id)
@@ -481,14 +485,37 @@ object LeafApi {
     data class Build(val fileName: String, val url: String, val sha256: String, val size: Long = -1, val source: String = "dl.leafmc.one")
 
     fun latestBuild(mcVersion: String): Build {
-        if (PatatasFork.leafEnabled) {
+        requireSafeVersionSegment(mcVersion, "Minecraft version")
+        // Patatas fetch only for the 9 target versions; anything
+        // else (future/unknown MC) goes straight to stock instead
+        // of burning two GitHub calls on a tag that cannot exist.
+        if (PatatasFork.leafEnabled &&
+            PatatasFork.isPatatasLeafVersion(mcVersion)) {
             try {
-                val asset = GitHubApi.releaseAssets(PatatasFork.LEAF_REPO)
-                    .firstOrNull { it.name.contains(mcVersion) &&
-                        it.name.endsWith(".jar") && it.sha256 != null }
+                // Per-version tag first, latest release second;
+                // strict token match + paperclip preference so a
+                // multi-jar release cannot hand us a mojmap/sources
+                // jar or another version's jar (see PatatasFork).
+                fun pick(assets: List<GitHubApi.Asset>) = assets
+                    .filter {
+                        PatatasFork.isPatatasLeafAsset(it.name, mcVersion) &&
+                            it.sha256 != null && it.size > 0
+                    }
+                    .minByOrNull {
+                        PatatasFork.patatasLeafAssetRank(it.name)
+                    }
+                // Tagged release wins over latest even if latest
+                // happens to carry a paperclip-named jar.
+                val asset = pick(try {
+                    GitHubApi.releaseAssets(PatatasFork.LEAF_REPO,
+                        PatatasFork.leafReleaseTag(mcVersion))
+                } catch (_: Exception) { emptyList() }) ?: pick(try {
+                    GitHubApi.releaseAssets(PatatasFork.LEAF_REPO)
+                } catch (_: Exception) { emptyList() })
                     ?: throw IllegalStateException(
                         "no Patatas Leaf jar for $mcVersion")
-                return Build(asset.name, asset.url, asset.sha256!!,
+                return Build(safeDownloadFileName(asset.name, "leaf"),
+                    asset.url, asset.sha256!!,
                     asset.size, PatatasFork.LEAF_REPO)
             } catch (_: Exception) {
                 // Fall through to stock Leaf; caller logs the build
@@ -504,7 +531,12 @@ object LeafApi {
             "Leaf API returned a bad sha256 for $mcVersion"
         }
         return Build(
-            fileName = dl.getString("name"),
+            // Remote name: it lands in the pipe-delimited
+            // .leaf-build marker and later in
+            // File(leafCacheDir, "$mcVersion-<name>") on version
+            // switch, so "../../x" or "a|b" must be neutralised
+            // here, same as Modrinth filenames below.
+            fileName = safeDownloadFileName(dl.getString("name"), "leaf"),
             url = dl.getString("url"),
             sha256 = sha,
             // Verified live 2026-12-24: 26.1.2 build 3, size 83696220,
@@ -529,10 +561,18 @@ object GitHubApi {
         for (i in 0 until arr.length()) {
             val a = arr.getJSONObject(i)
             out += Asset(
-                name = a.getString("name"),
+                // Remote name: callers do File(downloadsDir, name)
+                // (Java archive) and stamp it into pipe markers, so
+                // "../../evil-arm64.tar.xz" must collapse to its
+                // basename before it leaves this API boundary.
+                name = safeDownloadFileName(
+                    a.getString("name"), "download", fallbackExt = ""),
                 url = a.getString("browser_download_url"),
+                // Length alone accepted 64 non-hex chars as a
+                // "verified" digest; require real hex, normalised.
                 sha256 = a.optString("digest").removePrefix("sha256:")
-                    .takeIf { it.length == 64 },
+                    .trim().lowercase()
+                    .takeIf { it.matches(Regex("[0-9a-f]{64}")) },
                 size = a.optLong("size")
             )
         }
@@ -541,25 +581,64 @@ object GitHubApi {
 }
 
 /**
- * Remote filenames (Modrinth API) are untrusted: callers do
- * File(pluginsDir, fileName), so "../x.jar" would write outside
- * plugins/, and "|" / newlines corrupt the pipe-delimited managed
- * markers in Installer. Keep only a plain basename, strip marker
- * and control chars, cap length; fall back to "<slug>.jar".
+ * Remote filenames (Modrinth / Leaf / GitHub APIs) are untrusted:
+ * callers do File(pluginsDir, fileName) / File(downloadsDir, name)
+ * and stamp names into pipe-delimited markers in Installer, so
+ * "../x.jar" would write outside the target folder and "|" /
+ * newlines would corrupt the markers (a corrupted marker field is
+ * later reused as a filename, traversal included). Keep only a
+ * plain basename, strip marker and control chars, cap length;
+ * fall back to "<slug><fallbackExt>".
  */
-internal fun safeDownloadFileName(raw: String, slug: String): String {
-    val base = raw.substringAfterLast('/').substringAfterLast('\\')
+internal fun safeDownloadFileName(
+    raw: String,
+    slug: String,
+    fallbackExt: String = ".jar"
+): String {
+    var base = raw.substringAfterLast('/').substringAfterLast('\\')
         .filter { it != '|' && !it.isISOControl() }
         .trim().take(120).trim()
+    // 120 multibyte chars can still exceed the 255-byte filename
+    // limit; cap bytes too so the download fails nowhere weird.
+    while (base.toByteArray(Charsets.UTF_8).size > 200)
+        base = base.dropLast(1).trim()
     if (base.isBlank() || base == "." || base == ".." ||
         base.startsWith(".")) {
         val safeSlug = slug.filter {
             it.isLetterOrDigit() || it == '-' || it == '_'
         }.take(60).ifBlank { "download" }
-        return "$safeSlug.jar"
+        return "$safeSlug$fallbackExt"
     }
     return base
 }
+
+/**
+ * Remote version strings (Leaf version id, Fabric loader/installer,
+ * NeoForge build) are interpolated into download URLs and cache
+ * filenames ("neoforge-$version-installer.jar",
+ * "libraries/.../$version/unix_args.txt"). A value like
+ * "26.3/../../evil" passes a prefix check yet traverses, so only a
+ * single plain segment is accepted: no separators, no "..", no
+ * marker/URL metacharacters. Real versions ("1.21.11", "26.3",
+ * "21.11.42-beta", loader "0.20.1") all match.
+ */
+internal fun isSafeVersionSegment(raw: String): Boolean =
+    raw.length in 1..64 && !raw.contains("..") &&
+        raw.matches(Regex("[0-9A-Za-z][0-9A-Za-z._+-]*"))
+
+internal fun requireSafeVersionSegment(raw: String, label: String) {
+    require(isSafeVersionSegment(raw)) {
+        "Refusing unsafe $label from remote API: $raw"
+    }
+}
+
+/** Modrinth slugs become cache/marker filenames in Installer
+ *  ("$slug-$mcVersion-...", ".modpack-$slug", managed "slug=file"
+ *  keys), so search hits whose slug is not a plain segment are
+ *  dropped instead of reaching those sinks. */
+internal fun isSafeSlug(raw: String): Boolean =
+    raw.length in 1..64 &&
+        raw.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]*"))
 
 object ModrinthApi {
     data class PluginFile(val fileName: String, val url: String, val sha512: String?)
@@ -589,7 +668,7 @@ object ModrinthApi {
         for (i in 0 until hits.length()) {
             val h = hits.optJSONObject(i) ?: continue
             val slug = h.optString("slug").trim()
-            if (slug.isEmpty()) continue
+            if (!isSafeSlug(slug)) continue
             out += PluginHit(
                 slug = slug,
                 title = h.optString("title", slug),
@@ -668,7 +747,7 @@ object ModrinthMods {
         for (i in 0 until hits.length()) {
             val h = hits.optJSONObject(i) ?: continue
             val slug = h.optString("slug").trim()
-            if (slug.isEmpty()) continue
+            if (!isSafeSlug(slug)) continue
             out += ModrinthApi.PluginHit(
                 slug, h.optString("title", slug),
                 h.optString("description"), h.optLong("downloads"))
@@ -706,6 +785,7 @@ object FabricApi {
      *  meta.fabricmc.net verified live 2026-12-24 (loader 0.20.1,
      *  installer 2.0.1, server/jar endpoint 200). */
     fun serverJarUrl(mcVersion: String): String {
+        requireSafeVersionSegment(mcVersion, "Minecraft version")
         val loaderArr = Net.getJsonArray(
             "https://meta.fabricmc.net/v2/versions/loader/$mcVersion")
         require(loaderArr.length() > 0) {
@@ -715,6 +795,10 @@ object FabricApi {
         val installerArr = Net.getJsonArray(
             "https://meta.fabricmc.net/v2/versions/installer")
         val installer = installerArr.getJSONObject(0).getString("version")
+        // Remote versions go straight into the download URL path:
+        // "../../.." or "?x" would retarget the jar download.
+        requireSafeVersionSegment(loader, "Fabric loader version")
+        requireSafeVersionSegment(installer, "Fabric installer version")
         return "https://meta.fabricmc.net/v2/versions/loader/" +
             "$mcVersion/$loader/$installer/server/jar"
     }
@@ -724,20 +808,26 @@ object NeoForgeApi {
     /** Latest NeoForge build for a Minecraft version. Naming verified
      *  live 2026-12-24: 1.21.11 -> 21.11.x, 26.3 -> 26.3.x. */
     fun latestVersion(mcVersion: String): String {
+        requireSafeVersionSegment(mcVersion, "Minecraft version")
         val prefix = (if (mcVersion.startsWith("1."))
             mcVersion.removePrefix("1.") else mcVersion) + "."
         val root = Net.getJson(
             "https://maven.neoforged.net/api/maven/versions/releases/" +
                 "net/neoforged/neoforge")
         val arr = root.getJSONArray("versions")
+        // Prefix alone is not enough: "26.3/../../evil" starts
+        // with the prefix yet traverses once Installer builds
+        // "neoforge-$version-installer.jar" / the args-file path.
         val matches = (0 until arr.length()).map { arr.getString(it) }
-            .filter { it.startsWith(prefix) }
+            .filter { it.startsWith(prefix) && isSafeVersionSegment(it) }
         require(matches.isNotEmpty()) {
             "NeoForge has no build for Minecraft $mcVersion yet" }
         return matches.lastOrNull { !it.contains("beta") } ?: matches.last()
     }
 
-    fun installerUrl(version: String): String =
-        "https://maven.neoforged.net/releases/net/neoforged/neoforge/" +
+    fun installerUrl(version: String): String {
+        requireSafeVersionSegment(version, "NeoForge version")
+        return "https://maven.neoforged.net/releases/net/neoforged/neoforge/" +
             "$version/neoforge-$version-installer.jar"
+    }
 }

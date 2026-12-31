@@ -466,11 +466,26 @@ object ServerEngine {
                             // jar when Bedrock ON). Subtract all four;
                             // voice/squaremap re-added only when ON,
                             // geyser/floodgate only via ensureBedrock.
+                            // 26.4.1 bridge: Leaf upstream has no
+                            // ver/26.4.1 yet, current Geyser joins
+                            // as a 26.4.1 player, so a 26.3 Leaf
+                            // server needs ViaVersion or Bedrock
+                            // is locked out (phone test 2026-12-31).
+                            val viaBridge = PatatasFork
+                                .needsViaVersionBridge(
+                                    config.mcVersion, config.bedrock)
+                            if (viaBridge) log("[PatatasMC] Minecraft " +
+                                "${PatatasFork.PENDING_LEAF_MC} has no " +
+                                "Leaf build yet; running Patatas Leaf " +
+                                "${config.mcVersion} + ViaVersion so " +
+                                "${PatatasFork.PENDING_LEAF_MC} Java " +
+                                "clients and Geyser/Bedrock can join.")
                             val plugins = (config.plugins -
                                 "simple-voice-chat" - "squaremap" -
                                 "geyser" - "floodgate") +
                                 (if (config.voiceChat) setOf("simple-voice-chat") else emptySet()) +
-                                (if (config.squaremap) setOf("squaremap") else emptySet())
+                                (if (config.squaremap) setOf("squaremap") else emptySet()) +
+                                (if (viaBridge) setOf("viaversion") else emptySet())
                             Installer.installPlugins(context, plugins, config.mcVersion, ::log,
                                 cleanupDeselected = config.managePlugins)
                             mainClass = Installer.jarMainClass(jar)

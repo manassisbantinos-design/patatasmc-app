@@ -55,6 +55,23 @@ object PatatasFork {
         mcVersion in LEAF_MC_VERSIONS
     fun leafReleaseTag(mcVersion: String) = "leaf-$mcVersion"
 
+    /** Minecraft 26.4.1 (2026-12-17) has Paper beta + Geyser
+     *  support, but Leaf upstream has no ver/26.4.1 branch yet
+     *  (checked 2026-12-31: only ver/26.3, ver/26.2,
+     *  ver/26.1.2, ver/1.21.11). Do NOT add 26.4.1 to
+     *  LEAF_MC_VERSIONS / CI matrix until that branch exists --
+     *  clone would fail and no Patatas jar could be built.
+     *  Fallback until then: run Patatas Leaf 26.3 and auto-add
+     *  ViaVersion so 26.4.1 Java clients and current Geyser
+     *  (which joins as a 26.4.1 player) can connect. When
+     *  ver/26.4.1 appears, move it into LEAF_MC_VERSIONS +
+     *  patatas-leaf matrix (instead of plain 26.4) and build
+     *  with FerriteCore + all boosts inside like 26.3. */
+    const val PENDING_LEAF_MC = "26.4.1"
+    const val PENDING_FALLBACK_MC = "26.3"
+    fun needsViaVersionBridge(mcVersion: String, bedrock: Boolean): Boolean =
+        mcVersion == PENDING_FALLBACK_MC && bedrock
+
     const val BUNDLED_LEAF_MC = "26.3"
     const val BUNDLED_LEAF_ASSET = "patatas/patatas-leaf-26.3.jar"
     const val BUNDLED_LEAF_NAME = "patatas-leaf-26.3.jar"
