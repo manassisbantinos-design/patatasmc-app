@@ -1112,6 +1112,7 @@
             android:layout_marginTop="8dp"
             android:hint="Server command, e.g. say hello"
             android:imeOptions="actionSend"
+            android:maxLength="20000"
             android:inputType="text"
             android:textColor="#FFFFFF"
             android:textColorHint="#7E9286" />
@@ -1131,7 +1132,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:lineSpacingMultiplier="1.3"
-            android:text="No account needed — everything stays on this phone. Keep it charging. First start downloads the server, Java and tunnel (about 150 MB; Pumpkin about 225 MB). Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."
+            android:text="No account needed — everything stays on this phone. Keep it charging. Patatas Java 25 ARM64 + Patatas Leaf are bundled inside the app — no Java download. First start may fetch small plugins/tunnel only. Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."
             android:textColor="#7E9286"
             android:textSize="13sp" />
     </LinearLayout>

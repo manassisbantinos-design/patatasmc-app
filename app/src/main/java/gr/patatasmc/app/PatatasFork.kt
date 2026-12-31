@@ -85,8 +85,9 @@ object PatatasFork {
     /**
      * Strict Patatas Leaf release-asset match for [mcVersion].
      * The old `name.contains(mcVersion)` could pick a non-runnable
-     * jar from a multi-jar release (leaf-server-*-mojmap.jar,
-     * -sources/-javadoc/-dev) or a jar whose name merely contains
+     * jar from a multi-jar release (leaf-server-*-mojmap.jar
+     * without paperclip, -sources/-javadoc/-dev) or a jar whose
+     * name merely contains
      * the version as a substring of another number. Require the
      * version as a whole token (bounded by non-digit/non-dot or
      * end of name), a .jar suffix, and no auxiliary-jar markers.
@@ -97,8 +98,14 @@ object PatatasFork {
     fun isPatatasLeafAsset(name: String, mcVersion: String): Boolean {
         val lower = name.lowercase()
         if (!lower.endsWith(".jar")) return false
-        if (listOf("-sources", "-javadoc", "-dev", "-mojmap",
+        if (listOf("-sources", "-javadoc", "-dev",
                 "-bundler", "-api", "-test").any { it in lower }) {
+            return false
+        }
+        // 1.21.x runnable jar is the MOJMAP paperclip (paperweight
+        // dropped reobf, Leaf CI #82); a bare -mojmap server jar
+        // is not runnable, a mojmap paperclip jar is.
+        if ("-mojmap" in lower && "paperclip" !in lower) {
             return false
         }
         // After the version, ".jar"/".local-SNAPSHOT" is fine but
