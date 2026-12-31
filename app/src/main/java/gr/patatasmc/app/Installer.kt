@@ -79,8 +79,11 @@ object Installer {
         // a "mismatch" to re-download forever.
         val javaForkMismatch = isArm64() && PatatasFork.javaEnabled &&
             javaMarkerSource != PatatasFork.JAVA_REPO
-        if (javaForkMismatch) log("[PatatasMC] Patatas Java enabled; " +
-            "cached stock Java will not be reused, downloading fork…")
+        if (javaForkMismatch) log("[PatatasMC] Cached stock Java " +
+            "will not be reused; " +
+            if (isArm64() && javaVersion == PatatasFork.BUNDLED_JAVA_VERSION)
+                "installing bundled Patatas Java $javaVersion ARM64 (no download)…"
+            else "fetching Patatas Java $javaVersion…")
         val cachedArchive = if (!javaForkMismatch && !markerValid)
             cachedJavaArchive(context, dir, javaVersion) else null
         if (!javaForkMismatch && !markerValid && cachedArchive != null)
@@ -106,7 +109,10 @@ object Installer {
                 // mismatch, as before.
                 if (!markerValid) AtomicFiles.writeText(
                     javaMarker, "$javaVersion||||")
-                log("[PatatasMC] Using cached Java $javaVersion (no download)")
+                log("[PatatasMC] Using cached " +
+                    if (javaMarkerSource == PatatasFork.JAVA_REPO)
+                        "Patatas Java $javaVersion ARM64 (bundled, no download)"
+                    else "stock Java $javaVersion (no download, not Patatas Java)")
                 return existing
             }
             log("[PatatasMC] Java runtime incomplete (missing " +
@@ -157,7 +163,7 @@ object Installer {
                 if (!sha256Ok(archive, PatatasFork.BUNDLED_JAVA_SHA256) ||
                     archive.length() != PatatasFork.BUNDLED_JAVA_SIZE) {
                     log("[PatatasMC] Installing bundled Patatas Java " +
-                        "$javaVersion (no download)…")
+                        "$javaVersion ARM64 (inside APK, no download)…")
                     copyBundledAsset(context,
                         PatatasFork.BUNDLED_JAVA_ASSET, archive,
                         PatatasFork.BUNDLED_JAVA_SHA256,
@@ -174,8 +180,8 @@ object Installer {
                         "${PatatasFork.BUNDLED_JAVA_SIZE}|" +
                         "${PatatasFork.BUNDLED_JAVA_SHA256}|" +
                         PatatasFork.JAVA_REPO)
-                log("[PatatasMC] Patatas Java $javaVersion ready " +
-                    "(bundled, saved; reused on later starts)")
+                log("[PatatasMC] Patatas Java $javaVersion ARM64 ready " +
+                    "(bundled in APK, saved; reused on later starts)")
                 return java
             } catch (e: Exception) {
                 log("[PatatasMC] Bundled Patatas Java failed " +

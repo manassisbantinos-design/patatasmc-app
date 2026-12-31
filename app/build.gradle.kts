@@ -26,8 +26,8 @@ android {
         // Play Store requires a recent targetSdk, so a Play build would
         // need the jniLibs launcher route only; see docs/ARM64.md.
         targetSdk = 28
-        versionCode = 34
-        versionName = "0.3.7"
+        versionCode = 35
+        versionName = "0.3.8"
         // ARM64 + ARM32 (armeabi-v7a, 64-bit CPU locked to a
         // 32-bit OS). Universal APK for now: ARM32 phones also
         // download the bundled ARM64 JRE asset they never use
@@ -35,15 +35,47 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
+    // Permanent signing key (docs/SIGNING.md): CI decodes the
+    // keystore from GitHub secrets into RUNNER_TEMP and passes
+    // these env vars; the private key is NEVER in the repo
+    // (.gitignore blocks *.jks/*.keystore). With the env set,
+    // debug AND release use the same permanent key, so every
+    // CI/local APK installs over the previous one and app data
+    // (world/plugins) survives. Without it (fork PR, local dev
+    // without the key) builds fall back to the machine debug
+    // key and CI prints a warning -- such APKs may not install
+    // over a permanent-key install.
+    val patatasKeystore = System.getenv("PATATAS_KEYSTORE")
+        ?.takeIf { it.isNotBlank() && file(it).isFile }
     signingConfigs {
         getByName("debug") {
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
+            if (patatasKeystore != null) {
+                storeFile = file(patatasKeystore)
+                storePassword = System.getenv("PATATAS_STORE_PASSWORD")
+                keyAlias = System.getenv("PATATAS_KEY_ALIAS")
+                keyPassword = System.getenv("PATATAS_KEY_PASSWORD")
+            }
+        }
+        create("patatas") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+            if (patatasKeystore != null) {
+                storeFile = file(patatasKeystore)
+                storePassword = System.getenv("PATATAS_STORE_PASSWORD")
+                keyAlias = System.getenv("PATATAS_KEY_ALIAS")
+                keyPassword = System.getenv("PATATAS_KEY_PASSWORD")
+            }
         }
     }
     buildTypes {
         release {
+            if (patatasKeystore != null) {
+                signingConfig = signingConfigs.getByName("patatas")
+            }
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

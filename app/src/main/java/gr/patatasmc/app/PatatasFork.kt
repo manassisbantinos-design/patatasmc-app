@@ -69,8 +69,11 @@ object PatatasFork {
      *  with FerriteCore + all boosts inside like 26.3. */
     const val PENDING_LEAF_MC = "26.4.1"
     const val PENDING_FALLBACK_MC = "26.3"
+    // Always on the fallback version, not only with Bedrock:
+    // 26.4.1 Java clients need the bridge too, and current Geyser
+    // joins as a 26.4.1 player. ViaVersion is small and cached.
     fun needsViaVersionBridge(mcVersion: String, bedrock: Boolean): Boolean =
-        mcVersion == PENDING_FALLBACK_MC && bedrock
+        mcVersion == PENDING_FALLBACK_MC
 
     const val BUNDLED_LEAF_MC = "26.3"
     const val BUNDLED_LEAF_ASSET = "patatas/patatas-leaf-26.3.jar"

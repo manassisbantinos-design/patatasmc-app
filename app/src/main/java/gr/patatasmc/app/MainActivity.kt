@@ -743,10 +743,12 @@ class MainActivity : AppCompatActivity() {
         binding.easySavesButton.visibility =
             if (easy) android.view.View.VISIBLE else android.view.View.GONE
         binding.footerText.text = if (easy)
-            "Keep the phone charging. First Play downloads the game server; after that everything is saved on this phone and reused — no re-download."
+            "Keep the phone charging. Patatas Java 25 + Patatas Leaf ${PatatasFork.BUNDLED_LEAF_MC} are inside the app — no Java download. First Play may fetch small plugins/tunnel; after that everything is saved on this phone and reused."
         else
             "No account needed — everything stays on this phone. Keep the phone charging. " +
-            "First start downloads the server, Java and tunnel (about 150 MB; Pumpkin about 225 MB). " +
+            "Bundled inside the APK: Patatas Java 25 ARM64 + Patatas Leaf ${PatatasFork.BUNDLED_LEAF_MC} (FerriteCore + boosts inside) — Java is NOT downloaded. " +
+            "First start only fetches small plugins (Geyser/Floodgate/ViaVersion) and the tunnel if enabled. " +
+            "Minecraft ${PatatasFork.PENDING_LEAF_MC} has no Leaf build yet, so ${PatatasFork.BUNDLED_LEAF_MC} + ViaVersion lets ${PatatasFork.PENDING_LEAF_MC} Java and Bedrock clients join. " +
             "Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."
         // The mode buttons must show which mode is ON: before, Easy always
         // looked selected (filled green) even in Advanced, so the phone
