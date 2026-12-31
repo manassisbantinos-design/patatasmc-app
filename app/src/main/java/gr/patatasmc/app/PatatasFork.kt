@@ -1,26 +1,32 @@
 package gr.patatasmc.app
 
 /**
- * Patatas Java ARM / Patatas Leaf integration (wired 2026-12-29).
+ * Patatas Java ARM / Patatas Leaf integration (wired 2026-12-29,
+ * audited 2026-12-30 for all 9 Minecraft versions).
  *
- * Download source: the Patatas GitHub repos below are tried FIRST
- * (Java release tag "jre<version>" with an *arm64*.tar.xz asset,
- * Leaf latest release with a *<mcVersion>*.jar asset, both sha256
- * verified from the GitHub API). Stock AngelAuraMC OpenJDK /
- * dl.leafmc.one Leaf are fallback only, and a cached stock
- * runtime/jar is NOT reused once the fork source is enabled
- * (marker source check in Installer).
+ * What is actually inside / fetched today — do not over-claim:
+ *  - Bundled in the APK (sha256-pinned, verified CI builds
+ *    downloaded 2026-12-29): Patatas Java 25 and Patatas Leaf
+ *    26.3 ONLY (CI #72 artifact, verified 2026-12-31: sha256
+ *    manifest match, all 10 boost modules + Ferrite FastMap
+ *    classes inside the server jar). Bundling all 9 Leaf jars would add ~750 MB.
+ *  - Fetched at runtime, Patatas repos first: Leaf for the other
+ *    8 versions from patatas-leaf release tag "leaf-<mc>", Java
+ *    from patatas-java tag "jre<version>". Those releases are NOT
+ *    published yet (owner approval pending; CI artifacts need
+ *    auth and expire), and the 9-version Leaf matrix has not
+ *    produced proven jars for the other 8 yet.
+ *  - Until a matching Patatas release asset exists, the app
+ *    falls back to stock Leaf (dl.leafmc.one) / stock Android
+ *    OpenJDK and must say so in the log — it must never present
+ *    a stock jar/runtime as Patatas. A cached stock jar/runtime
+ *    is retried against the fork source when online, but stays
+ *    usable offline instead of failing the start.
+ *  - Java pairing: 26.3/26.2/26.1.2 use Java 25 (bundled);
+ *    1.21.11..1.21.4 use Java 21 (fetched; no bundled Java 21).
  *
- * Until those repos publish releases (owner approval pending --
- * CI artifacts need auth and expire, so the app cannot download
- * them), the verified CI builds downloaded 2026-12-29 are bundled
- * in this APK's assets and preferred for Java 25 / Leaf 26.1.2:
- *  - patatas-java CI #42 artifact, jre25 aarch64 bionic tar.xz
- *  - patatas-leaf CI #54 artifact, leaf-paperclip 26.1.2 jar
- * Pinned sha256 below; Installer verifies before use and falls
- * back to the download path on any mismatch. Bundled binaries are
- * gitignored (app/src/main/assets/patatas/) so they are never
- * pushed to the public repo by accident.
+ * Bundled binaries are gitignored (app/src/main/assets/patatas/)
+ * so they are never pushed to the public repo by accident.
  */
 object PatatasFork {
     const val JAVA_REPO = "manassisbantinos-design/patatas-java"
@@ -36,10 +42,63 @@ object PatatasFork {
     const val BUNDLED_JAVA_SHA256 =
         "89ed1859b7d69ecfb45581b7c83a0077bc75fe1bbe2bc8a0e5b3a7d07212b0da"
 
-    const val BUNDLED_LEAF_MC = "26.1.2"
-    const val BUNDLED_LEAF_ASSET = "patatas/patatas-leaf-26.1.2.jar"
-    const val BUNDLED_LEAF_NAME = "patatas-leaf-26.1.2.jar"
-    const val BUNDLED_LEAF_SIZE = 83773196L
+    /** The 9 target MC versions (same list as the MainActivity
+     *  fallback picker and the patatas-leaf CI matrix). This is a
+     *  target list, NOT proof a Patatas jar exists for each one:
+     *  only [BUNDLED_LEAF_MC] is bundled/proven; the rest are
+     *  fetched from release tag "leaf-<mc>" if/when published,
+     *  with stock Leaf fallback until then. */
+    val LEAF_MC_VERSIONS = listOf(
+        "26.3", "26.2", "26.1.2",
+        "1.21.11", "1.21.8", "1.21.7", "1.21.6", "1.21.5", "1.21.4")
+    fun isPatatasLeafVersion(mcVersion: String): Boolean =
+        mcVersion in LEAF_MC_VERSIONS
+    fun leafReleaseTag(mcVersion: String) = "leaf-$mcVersion"
+
+    const val BUNDLED_LEAF_MC = "26.3"
+    const val BUNDLED_LEAF_ASSET = "patatas/patatas-leaf-26.3.jar"
+    const val BUNDLED_LEAF_NAME = "patatas-leaf-26.3.jar"
+    const val BUNDLED_LEAF_SIZE = 82512430L
     const val BUNDLED_LEAF_SHA256 =
-        "99b6ff5ccb1abc07710edec4e35d48b45dd3b334a6a6dca88315b2542956173a"
+        "5b44684dfc874d93370e2b81ca379922f30b940963da85332dc1f1977bde4922"
+
+    /**
+     * Strict Patatas Leaf release-asset match for [mcVersion].
+     * The old `name.contains(mcVersion)` could pick a non-runnable
+     * jar from a multi-jar release (leaf-server-*-mojmap.jar,
+     * -sources/-javadoc/-dev) or a jar whose name merely contains
+     * the version as a substring of another number. Require the
+     * version as a whole token (bounded by non-digit/non-dot or
+     * end of name), a .jar suffix, and no auxiliary-jar markers.
+     * Accepts the names the Leaf workflow actually produces
+     * (leaf-paperclip-<mc>.local-SNAPSHOT.jar) and the planned
+     * release name (patatas-leaf-<mc>.jar).
+     */
+    fun isPatatasLeafAsset(name: String, mcVersion: String): Boolean {
+        val lower = name.lowercase()
+        if (!lower.endsWith(".jar")) return false
+        if (listOf("-sources", "-javadoc", "-dev", "-mojmap",
+                "-bundler", "-api", "-test").any { it in lower }) {
+            return false
+        }
+        // After the version, ".jar"/".local-SNAPSHOT" is fine but
+        // another digit or ".<digit>" means a different version
+        // (26.30 / 26.3.1 must not match a 26.3 request).
+        val token = Regex(
+            "(?<![0-9.])" + Regex.escape(mcVersion) +
+                "(?![0-9])(?!\\.[0-9])")
+        return token.containsMatchIn(lower)
+    }
+
+    /** Runnable-jar preference among matching assets: paperclip
+     *  first (that is the bootable Leaf artifact), then an
+     *  explicitly patatas-named jar, then anything else. */
+    fun patatasLeafAssetRank(name: String): Int {
+        val lower = name.lowercase()
+        return when {
+            "paperclip" in lower -> 0
+            lower.startsWith("patatas-leaf-") -> 1
+            else -> 2
+        }
+    }
 }
