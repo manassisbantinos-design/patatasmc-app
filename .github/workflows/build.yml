@@ -43,7 +43,29 @@ jobs:
           echo "89ed1859b7d69ecfb45581b7c83a0077bc75fe1bbe2bc8a0e5b3a7d07212b0da  jre25-arm64-20261229-release.tar.xz" | sha256sum -c -
           echo "5b44684dfc874d93370e2b81ca379922f30b940963da85332dc1f1977bde4922  patatas-leaf-26.3.jar" | sha256sum -c -
           ls -lh
+      # Permanent signing key from secrets (docs/SIGNING.md).
+      # Decoded only into RUNNER_TEMP, never the workspace, so it
+      # cannot be cached/uploaded/committed. Absent secret (fork
+      # PR / not set up yet) = machine debug key + loud warning:
+      # that APK may not install over a permanent-key install.
+      - name: Decode permanent signing key
+        env:
+          KS_B64: ${{ secrets.PATATAS_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KS_B64" ]; then
+            echo "::warning::PATATAS_KEYSTORE_BASE64 secret absent -- debug-key APK, install-over not guaranteed. See docs/SIGNING.md"
+          else
+            printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/patatas.jks"
+            chmod 600 "$RUNNER_TEMP/patatas.jks"
+            echo "permanent signing key decoded (size $(stat -c%s "$RUNNER_TEMP/patatas.jks") bytes)"
+          fi
       - name: Build debug APK
+        env:
+          PATATAS_KEYSTORE: ${{ runner.temp }}/patatas.jks
+          PATATAS_STORE_PASSWORD: ${{ secrets.PATATAS_STORE_PASSWORD }}
+          PATATAS_KEY_ALIAS: ${{ secrets.PATATAS_KEY_ALIAS }}
+          PATATAS_KEY_PASSWORD: ${{ secrets.PATATAS_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
