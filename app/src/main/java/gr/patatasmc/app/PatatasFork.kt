@@ -14,8 +14,10 @@ package gr.patatasmc.app
  *    8 versions from patatas-leaf release tag "leaf-<mc>", Java
  *    from patatas-java tag "jre<version>". Those releases are NOT
  *    published yet (owner approval pending; CI artifacts need
- *    auth and expire), and the 9-version Leaf matrix has not
- *    produced proven jars for the other 8 yet.
+ *    auth and expire). The jars themselves exist: Leaf CI #83
+ *    (2026-12-31) was green for all 9 versions plus the Paper
+ *    26.4.1 fallback, so publishing leaf-<mc> releases is the
+ *    only step left before the other 8 run Patatas Leaf.
  *  - Until a matching Patatas release asset exists, the app
  *    falls back to stock Leaf (dl.leafmc.one) / stock Android
  *    OpenJDK and must say so in the log — it must never present

@@ -10,7 +10,7 @@ Nothing below is claimed working until it is ticked on hardware.
 - [ ] RAM slider max equals ALL free RAM shown (max-max); warning appears above recommended
 - [ ] EULA dialog appears once; declining does not start anything
 - [ ] Notification permission + battery-optimisation prompts appear
-- [ ] First start downloads Java 21 (Leaf 1.21.11) with progress in console
+- [ ] First start on Leaf 26.3 uses bundled Patatas Java 25 ARM64 (log says bundled, no Java download); Java 21 is fetched only for 1.21.x
 - [ ] **Downloaded `java` binary actually launches** (Android 10+ W^X rule:
       apps may not exec from their data folder; we launch via
       `/system/bin/linker64` with direct exec as fallback — verify which path

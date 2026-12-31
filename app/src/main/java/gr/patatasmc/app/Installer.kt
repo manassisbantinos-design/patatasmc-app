@@ -13,7 +13,7 @@ import java.io.File
  *  - Geyser + Floodgate (download.geysermc.org v2)
  *  - Pumpkin Android ARM64 binary (GitHub releases, sha256 verified)
  *  - Playit agent Linux aarch64 (GitHub releases, sha256 verified, BSD-2-Clause)
- * Since 0.3.4 the verified Patatas Java 25 + Patatas Leaf 26.1.2 CI
+ * Since 0.3.4 the verified Patatas Java 25 + Patatas Leaf CI
  * builds are bundled in assets (sha256-pinned, see PatatasFork) and
  * preferred; the download paths above remain the fallback for other
  * versions. Bundled binaries are gitignored, never pushed.
@@ -1099,11 +1099,22 @@ object Installer {
         }
         for (slug in slugs) {
             try {
+                // ViaVersion is the 26.4.1 bridge on Leaf 26.3
+                // (PatatasFork.PENDING_LEAF_MC): a cached jar from
+                // before 26.4.1 protocol support must not be kept
+                // forever by the no-download shortcuts below, or
+                // 26.4.1 Java/Geyser clients stay locked out.
+                // Always ask Modrinth for the latest build; the
+                // sha512 check further down still avoids the
+                // download when nothing changed, and the catch
+                // below keeps the cached jar when offline.
+                val alwaysCheckLatest = slug == "viaversion"
                 // Managed value: fileName|sha512|mcVersion (older: fileName).
                 // Valid cached jar for this version = no API, no download,
                 // and the plugin's own config/data folder is never touched.
                 val cachedParts = managed[slug]?.split('|')
-                if (cachedParts != null && cachedParts.size >= 3 &&
+                if (!alwaysCheckLatest &&
+                    cachedParts != null && cachedParts.size >= 3 &&
                     cachedParts[2] == mcVersion &&
                     validCachedJar(File(pluginsDir, cachedParts[0]),
                         cachedParts[1].takeIf { it.isNotBlank() })
@@ -1119,7 +1130,7 @@ object Installer {
                 // Saved build for this version from an earlier switch
                 // or deselect: copy from cache, no API, no download.
                 val indexedPlugin = index["$slug|$mcVersion|-"]
-                if (indexedPlugin != null) {
+                if (!alwaysCheckLatest && indexedPlugin != null) {
                     val parts = indexedPlugin
                     val cached = cacheFile(context, "plugin", parts)
                     if (validCachedJar(cached,
@@ -1135,7 +1146,26 @@ object Installer {
                         continue
                     }
                 }
-                val file = ModrinthApi.latestPlugin(slug, mcVersion)
+                val file = try {
+                    ModrinthApi.latestPlugin(slug, mcVersion)
+                } catch (e: Exception) {
+                    // Offline update check (ViaVersion bridge):
+                    // keep booting with the cached jar instead of
+                    // failing the plugin; it is only stale, and
+                    // the next online start retries the check.
+                    if (cachedParts != null &&
+                        cachedParts.size >= 3 &&
+                        cachedParts[2] == mcVersion &&
+                        validCachedJar(
+                            File(pluginsDir, cachedParts[0]),
+                            cachedParts[1].takeIf { it.isNotBlank() })) {
+                        log("[PatatasMC] Plugin $slug update " +
+                            "check failed (${e.message}); using " +
+                            "cached ${cachedParts[0]}")
+                        continue
+                    }
+                    throw e
+                }
                 if (file == null) {
                     log("[PatatasMC] Plugin $slug: no build for Minecraft $mcVersion, skipped")
                     continue
