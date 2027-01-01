@@ -582,8 +582,10 @@ class MainActivity : AppCompatActivity() {
                 "Turn any off if a farm/mod misbehaves."
             Engine.NEOFORGE ->
                 "Phone performance presets, applied on every start. " +
-                "FerriteCore (less RAM), Lithium and Fast Noise install as mods. " +
-                "Turn any off if a farm/mod misbehaves."
+                "FerriteCore (less RAM) and Lithium install as mods. " +
+                "Fast Noise has no NeoForge build for 26.3 yet " +
+                "(NeoForge builds stop at 26.2), so it is skipped " +
+                "on 26.3. Turn any off if a farm/mod misbehaves."
             Engine.PUMPKIN ->
                 "Phone performance presets. Pumpkin is a Rust server: " +
                 "the Leaf/mod boosts below do not apply to it."

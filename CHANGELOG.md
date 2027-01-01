@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.18 (2027-01-01, phone-unverified)
+
+- Fast Noise honesty fix: live Modrinth audit 2027-01-01 of all
+  curated mods + boost slugs (fabric-api, chunky,
+  simple-voice-chat, squaremap, geyser, floodgate, ferrite-core,
+  lithium, krypton, zfastnoise) found every slug resolves and
+  has a Fabric 26.3 build, but zfastnoise NeoForge builds stop
+  at 26.2 (newest 1.0.40+26.2) -- there is no NeoForge 26.3
+  build, so on NeoForge 26.3 the default-ON Fast Noise toggle
+  installed nothing while the boosts hint said it installs as
+  a mod. The NeoForge hint now says so plainly (toggle kept:
+  it still works on NeoForge 26.2 and older, and the no-build
+  skip/parking from 0.3.16 already handled the jar safely).
+  Krypton remains Fabric-only as before. No other curated
+  slug was dead.
+
 ## 0.3.17 (2027-01-01, phone-unverified)
 
 - Fast Noise boost (Manassis reel pick): new default-ON toggle

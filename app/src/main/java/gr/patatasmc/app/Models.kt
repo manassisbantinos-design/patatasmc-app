@@ -90,8 +90,10 @@ data class ServerConfig(
     /** Fast Noise mod (faster vanilla worldgen/chunk generation).
      *  Fabric/NeoForge ONLY -- server-required mod, not a Leaf
      *  plugin (verified Modrinth 2027-01-01: slug zfastnoise,
-     *  loaders fabric/forge/neoforge/quilt, builds to 26.3, no
-     *  26.4.1 build yet = skipped with a console note there).
+     *  Fabric builds to 26.3, but NeoForge builds stop at 26.2
+     *  -- newest NeoForge build 1.0.40+26.2, none for 26.3, and
+     *  no 26.4.1 build on any loader = skipped with a console
+     *  note there, old jar parked by the 0.3.16 rule).
      *  Particle Core / Enhanced Block Entities from the same
      *  reel are client-only (server unsupported), so they are
      *  NOT installed on the server. Default ON. */
