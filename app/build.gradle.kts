@@ -26,8 +26,8 @@ android {
         // Play Store requires a recent targetSdk, so a Play build would
         // need the jniLibs launcher route only; see docs/ARM64.md.
         targetSdk = 28
-        versionCode = 49
-        versionName = "0.3.22"
+        versionCode = 50
+        versionName = "0.3.23"
         // ARM64 + ARM32 (armeabi-v7a, 64-bit CPU locked to a
         // 32-bit OS). Universal APK for now: ARM32 phones also
         // download the bundled ARM64 JRE asset they never use

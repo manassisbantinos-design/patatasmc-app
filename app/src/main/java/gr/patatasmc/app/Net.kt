@@ -336,6 +336,11 @@ object Net {
                 onProgress("Downloaded ${dest.name} (${dest.length() / (1024 * 1024)} MB)")
                 return true
             } catch (e: Exception) {
+                // Storage-full will not fix itself between retries;
+                // fail now with the clear message (the .part is kept,
+                // so Play after freeing space resumes, not restarts).
+                if (e.message?.startsWith("Not enough free storage") == true)
+                    throw e
                 lastError = e
                 if (attempt < 6) {
                     val have = if (part.isFile) part.length() / (1024 * 1024) else 0
@@ -364,6 +369,26 @@ object Net {
     ) {
         var done = if (append && part.isFile) part.length() else 0L
         var lastReport = done
+        var overshoot = false
+        // In-stream guards, mirroring BackupManager: the size check
+        // used to run only AFTER the whole body was written, so a
+        // server sending more than declared (or a chunked body with
+        // no length at all -- Fabric/NeoForge/modpack downloads)
+        // could fill the phone to 0 free before anything aborted,
+        // and the retry loop then resumed appending onto the
+        // oversized .part. Abort mid-stream instead: past the
+        // declared total the bytes can never become the real file,
+        // and below 64 MB free we stop with margin to spare.
+        fun checkFreeSpace() {
+            val free = part.parentFile?.usableSpace ?: 0L
+            if (free in 1 until 64L * 1024 * 1024)
+                throw IllegalStateException(
+                    "Not enough free storage to download ${dest.name} " +
+                        "safely (${free / (1024 * 1024)} MB free). " +
+                        "Delete old backups or apps and try again.")
+        }
+        checkFreeSpace()
+        var sinceSpaceCheck = 0L
         conn.inputStream.use { input ->
             java.io.FileOutputStream(part, append).buffered().use { output ->
                 val buf = ByteArray(64 * 1024)
@@ -372,6 +397,12 @@ object Net {
                     if (n < 0) break
                     output.write(buf, 0, n)
                     done += n
+                    sinceSpaceCheck += n
+                    if (total > 0 && done > total) { overshoot = true; break }
+                    if (sinceSpaceCheck >= 16L * 1024 * 1024) {
+                        sinceSpaceCheck = 0
+                        checkFreeSpace()
+                    }
                     if (done - lastReport > 4 * 1024 * 1024) {
                         lastReport = done
                         val mb = done / (1024 * 1024)
@@ -381,6 +412,17 @@ object Net {
                 }
                 output.flush()
             }
+        }
+        if (overshoot) {
+            // Spliced/lying body: the .part can never verify, drop
+            // it so the retry starts fresh instead of resuming
+            // past the end of the real file.
+            part.delete()
+            throw IllegalStateException(
+                "Server sent more than the declared size for " +
+                    "${dest.name} (>${total / (1024 * 1024)} MB), " +
+                    "restarting download"
+            )
         }
         if (total > 0 && done != total) {
             throw IllegalStateException(

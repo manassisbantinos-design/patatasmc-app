@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.23 (2027-01-01, phone-unverified)
+
+- Download disk-fill guard: Net.streamToPart checked the size
+  only after the whole body was written, so a server sending
+  more than declared -- or a chunked body with no length at
+  all (Fabric/NeoForge/modpack downloads have no pinned size)
+  -- could fill the phone to 0 free bytes before anything
+  aborted, and the retry loop then resumed appending onto the
+  oversized .part. Now overshoot past the declared total
+  aborts mid-stream and drops the .part (retry starts fresh),
+  a 64 MB free-space margin aborts chunked/endless bodies
+  (same guard BackupManager already had), and storage-full
+  fails immediately with a clear message instead of 6 futile
+  retries; the .part is kept so Play after freeing space
+  resumes. Found by NVIDIA helper audit, verified in code
+  by Muse.
+
 ## 0.3.22 (2027-01-01, phone-unverified)
 
 - Folder (SAF tree) world import had none of the zip path's
