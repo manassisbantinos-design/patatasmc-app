@@ -789,10 +789,16 @@ object Installer {
             // rename-over replaces it without truncating first.
             val parked = File(plugins, "$fileName.disabled")
             if (!isValidJar(dest) && isValidJar(parked)) {
+                // Keep the parked jar's age: bumping mtime to now
+                // would skip the weekly refresh for 7 more days, so
+                // a Geyser/Floodgate parked before a new Bedrock
+                // protocol (e.g. 26.4.1) stayed stale and new
+                // clients were locked out. Same rule as .bak below.
+                val parkedMtime = parked.lastModified()
                 if (!parked.renameTo(dest)) {
                     parked.copyTo(dest, overwrite = true); parked.delete()
                 }
-                dest.setLastModified(System.currentTimeMillis())
+                if (parkedMtime > 0) dest.setLastModified(parkedMtime)
                 log("[PatatasMC] Restored cached $label (Bedrock back on)")
             }
             // Crash mid weekly-refresh swap left dest corrupt/missing

@@ -1,5 +1,71 @@
 # Changelog
 
+## 0.3.11 (2027-01-01, phone-unverified)
+
+- Geyser/Floodgate parked-jar restore kept the jar but bumped its
+  mtime to now, skipping the weekly refresh for 7 more days: a jar
+  parked (Bedrock toggle off) before a new Bedrock protocol such
+  as 26.4.1 stayed stale after re-enable and new clients were
+  locked out. Restore now preserves the parked jar's age (same
+  rule as the .bak rollback), so an old jar refreshes on the same
+  start; the stale jar is still kept if that download fails.
+
+## 0.3.10 (2026-12-31, phone-unverified)
+
+- ViaVersion bridge update check: the cached-plugin no-download
+  shortcut kept an old ViaVersion jar forever, so a phone that
+  cached ViaVersion before 26.4.1 protocol support would stay
+  locked out for 26.4.1 Java/Geyser clients on Leaf 26.3.
+  ViaVersion now always checks Modrinth for the latest build
+  (sha512 still avoids re-download when unchanged; cached jar
+  is kept when the check fails offline). Verified live
+  2026-12-31: Modrinth ViaVersion 5.13.3-SNAPSHOT+1192 lists
+  game_versions up to 26.4.1 for paper.
+- PatatasFork comment updated: Leaf CI #83 green for all 9
+  versions + Paper 26.4.1 fallback; leaf-<mc> release publish
+  (owner approval) is the remaining step for per-version fetch.
+
+## Unreleased — Net download filename/path-traversal audit (2026-12-30, local only, phone-unverified)
+
+- Gap: only Modrinth filenames were sanitised. Leaf build name
+  (dl.leafmc.one + Patatas GitHub asset) and GitHub release asset
+  names reached `File(downloadsDir, name)` / pipe-delimited markers
+  raw, so `../../evil-arm64.tar.xz` or `a|b` from a compromised
+  API/repo could write outside downloads/ or corrupt a marker
+  field later reused as a filename. Both now pass
+  `safeDownloadFileName` at the Net API boundary (basename only,
+  no `|`/controls, char+byte length cap).
+- Same boundary: remote version strings interpolated into URLs /
+  cache filenames are now single-segment validated (Leaf version
+  id, Fabric loader/installer, NeoForge build — `26.3/../../evil`
+  passed the old NeoForge prefix check), and Modrinth search hits
+  with non-plain slugs are dropped (slug becomes cache/marker
+  filenames in Installer).
+- Verified: helpers extracted verbatim + assertions pass;
+  `Net.kt`+`PatatasFork.kt` compile with kotlinc 2.0.20 against
+  android.jar. Full Gradle compile not run (daemon socket/memory
+  on this VM). No push, no publish, no new APK in this change.
+
+## Unreleased — PatatasFork 9-version audit (2026-12-30, local only, phone-unverified)
+
+- Audit of bundled/fetch for all 9 MC versions. Bundled in APK:
+  Patatas Leaf 26.1.2 + Patatas Java 25 only (asset size/sha256
+  re-verified against PatatasFork pins, match). The other 8
+  (26.3, 26.2, 1.21.11, 1.21.8, 1.21.7, 1.21.6, 1.21.5, 1.21.4)
+  fetch Patatas Leaf from patatas-leaf tag `leaf-<mc>` if/when
+  published, else stock Leaf; 1.21.x also fetch Java 21 (no
+  bundled Java 21), else stock OpenJDK. Default 26.3 is therefore
+  stock until a leaf-26.3 release exists — logs now say
+  "stock Leaf/Java, not Patatas" instead of staying silent.
+- Fixes: strict release-asset matching (whole version token,
+  paperclip preferred, mojmap/sources/dev jars rejected, tagged
+  release beats latest, fork fetch only for the 9 target
+  versions, GitHub digest must be real hex); per-entry cache
+  source check on version switch; intact cached stock Leaf/Java
+  now boots offline and is restored/reused without re-download
+  or re-extract instead of failing or repeating every start.
+- No push, no publish, no new APK in this change.
+
 ## 0.3.5 — First green CI bundled APK (2026-12-30, phone-unverified)
 
 - App CI #34 (b04809c) SUCCESS: first green GitHub build of the
