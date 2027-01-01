@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.17 (2027-01-01, phone-unverified)
+
+- Fast Noise boost (Manassis reel pick): new default-ON toggle
+  for Fabric/NeoForge, installs Modrinth slug zfastnoise
+  matched to loader + Minecraft version on start (live check
+  2027-01-01: server-required worldgen mod, builds to 26.3,
+  no 26.4.1 build yet = skipped with a console note there,
+  old jar parked by the 0.3.16 rule). It is a mod, not a Leaf
+  plugin, so Leaf/Pumpkin hide the toggle like FerriteCore.
+  Particle Core and Enhanced Block Entities from the same
+  reel are client-only (Modrinth server_side unsupported),
+  so they are not installed on the server.
+
 ## 0.3.16 (2027-01-01, phone-unverified)
 
 - No-build plugin/mod no longer silently loads its old jar:

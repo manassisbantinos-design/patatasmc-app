@@ -274,6 +274,7 @@ class MainActivity : AppCompatActivity() {
         binding.boostFerriteSwitch.isChecked = saved.boostFerriteCore
         binding.boostLithiumSwitch.isChecked = saved.boostLithium
         binding.boostKryptonSwitch.isChecked = saved.boostKrypton
+        binding.boostFastNoiseSwitch.isChecked = saved.boostFastNoise
         binding.tunnelSwitch.isEnabled = !saved.portForward
 
         binding.engineSpinner.adapter = ArrayAdapter(
@@ -572,14 +573,16 @@ class MainActivity : AppCompatActivity() {
         binding.boostKryptonSwitch.visibility =
             if (engine == Engine.FABRIC) android.view.View.VISIBLE
             else android.view.View.GONE
+        binding.boostFastNoiseSwitch.visibility =
+            if (modEngine) android.view.View.VISIBLE else android.view.View.GONE
         binding.boostsHintText.text = when (engine) {
             Engine.FABRIC ->
                 "Phone performance presets, applied on every start. " +
-                "FerriteCore (less RAM), Lithium and Krypton install as mods. " +
+                "FerriteCore (less RAM), Lithium, Krypton and Fast Noise install as mods. " +
                 "Turn any off if a farm/mod misbehaves."
             Engine.NEOFORGE ->
                 "Phone performance presets, applied on every start. " +
-                "FerriteCore (less RAM) and Lithium install as mods. " +
+                "FerriteCore (less RAM), Lithium and Fast Noise install as mods. " +
                 "Turn any off if a farm/mod misbehaves."
             Engine.PUMPKIN ->
                 "Phone performance presets. Pumpkin is a Rust server: " +
@@ -1055,6 +1058,7 @@ class MainActivity : AppCompatActivity() {
                 boostFerriteCore = savedDist.boostFerriteCore,
                 boostLithium = savedDist.boostLithium,
                 boostKrypton = savedDist.boostKrypton,
+                boostFastNoise = savedDist.boostFastNoise,
                 managePlugins = false
             )
         }
@@ -1092,7 +1096,8 @@ class MainActivity : AppCompatActivity() {
             boostNetworkCompression = binding.boostNetworkSwitch.isChecked,
             boostFerriteCore = binding.boostFerriteSwitch.isChecked,
             boostLithium = binding.boostLithiumSwitch.isChecked,
-            boostKrypton = binding.boostKryptonSwitch.isChecked
+            boostKrypton = binding.boostKryptonSwitch.isChecked,
+            boostFastNoise = binding.boostFastNoiseSwitch.isChecked
         )
     }
 

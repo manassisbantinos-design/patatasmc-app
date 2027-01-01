@@ -87,6 +87,15 @@ data class ServerConfig(
      *  Leaf/Pumpkin ignore it. Default ON; slug krypton, sha512,
      *  matched to Minecraft version; no build = skipped. */
     val boostKrypton: Boolean = true,
+    /** Fast Noise mod (faster vanilla worldgen/chunk generation).
+     *  Fabric/NeoForge ONLY -- server-required mod, not a Leaf
+     *  plugin (verified Modrinth 2027-01-01: slug zfastnoise,
+     *  loaders fabric/forge/neoforge/quilt, builds to 26.3, no
+     *  26.4.1 build yet = skipped with a console note there).
+     *  Particle Core / Enhanced Block Entities from the same
+     *  reel are client-only (server unsupported), so they are
+     *  NOT installed on the server. Default ON. */
+    val boostFastNoise: Boolean = true,
     /** False in Easy: never delete Advanced's managed plugin jars. */
     val managePlugins: Boolean = true
 )
@@ -304,7 +313,8 @@ object Prefs {
             boostNetworkCompression = p.getBoolean("boostNetworkCompression", true),
             boostFerriteCore = p.getBoolean("boostFerriteCore", true),
             boostLithium = p.getBoolean("boostLithium", true),
-            boostKrypton = p.getBoolean("boostKrypton", true)
+            boostKrypton = p.getBoolean("boostKrypton", true),
+            boostFastNoise = p.getBoolean("boostFastNoise", true)
         )
     }
 
@@ -373,6 +383,7 @@ object Prefs {
             .putBoolean("boostFerriteCore", c.boostFerriteCore)
             .putBoolean("boostLithium", c.boostLithium)
             .putBoolean("boostKrypton", c.boostKrypton)
+            .putBoolean("boostFastNoise", c.boostFastNoise)
             .apply()
     }
 

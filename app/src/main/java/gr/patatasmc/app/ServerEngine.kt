@@ -563,7 +563,7 @@ object ServerEngine {
                             // squaremap :8080 stayed open).
                             // Krypton is Fabric-only (no NeoForge build).
                             val mods = (config.mods - "ferrite-core" -
-                                "lithium" - "krypton" -
+                                "lithium" - "krypton" - "zfastnoise" -
                                 "geyser" - "floodgate" -
                                 "simple-voice-chat" - "squaremap") +
                                 "fabric-api" +
@@ -571,6 +571,8 @@ object ServerEngine {
                                     setOf("ferrite-core") else emptySet()) +
                                 (if (config.boostLithium)
                                     setOf("lithium") else emptySet()) +
+                                (if (config.boostFastNoise)
+                                    setOf("zfastnoise") else emptySet()) +
                                 (if (config.boostKrypton)
                                     setOf("krypton") else emptySet()) +
                                 (if (config.bedrock) setOf("geyser", "floodgate") else emptySet()) +
@@ -634,13 +636,15 @@ object ServerEngine {
                             // subtracted for the same reason: their
                             // toggles re-add them below only when ON.
                             val mods = (config.mods - "ferrite-core" -
-                                "lithium" - "krypton" -
+                                "lithium" - "krypton" - "zfastnoise" -
                                 "geyser" - "floodgate" -
                                 "simple-voice-chat" - "squaremap") +
                                 (if (config.boostFerriteCore)
                                     setOf("ferrite-core") else emptySet()) +
                                 (if (config.boostLithium)
                                     setOf("lithium") else emptySet()) +
+                                (if (config.boostFastNoise)
+                                    setOf("zfastnoise") else emptySet()) +
                                 (if (config.voiceChat) setOf("simple-voice-chat") else emptySet()) +
                                 (if (config.squaremap) setOf("squaremap") else emptySet())
                             Installer.installMods(context, mods, config.mcVersion,

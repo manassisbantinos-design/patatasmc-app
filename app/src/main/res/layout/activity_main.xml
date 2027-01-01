@@ -625,6 +625,16 @@
             android:text="⚡ Krypton — faster networking (Fabric only, not Leaf/NeoForge)"
             android:textColor="#D7E4DC" />
 
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:minHeight="48dp"
+            android:id="@+id/boostFastNoiseSwitch"
+            android:visibility="gone"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="⚡ Fast Noise — faster chunk generation (Fabric/NeoForge only, not Leaf)"
+            android:textColor="#D7E4DC" />
+
 
         <TextView
             android:layout_width="match_parent"
