@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.12 (2027-01-01, phone-unverified)
+
+- Geyser/Floodgate update check every start, like ViaVersion:
+  the weekly mtime rule left the Bedrock bridge up to 7 days
+  stale, so a Bedrock protocol bump (26.4.1) locked new Bedrock
+  clients out for days. The download.geysermc.org v2 metadata
+  (small JSON, verified live: Geyser 2.13.0 build 1360,
+  Floodgate 2.2.5 build 143) carries the spigot jar sha256, so
+  the cached jar is hashed and re-downloaded ONLY when it
+  actually changed (sha256-verified, .bak rollback kept);
+  unchanged = no download. Offline/metadata failure falls back
+  to the weekly rule and never blocks boot on a valid jar.
+  Future-mtime jars (clock corrected back) no longer count as
+  fresh. First download is sha256-verified too when metadata
+  is reachable.
+
 ## 0.3.11 (2027-01-01, phone-unverified)
 
 - Geyser/Floodgate parked-jar restore kept the jar but bumped its

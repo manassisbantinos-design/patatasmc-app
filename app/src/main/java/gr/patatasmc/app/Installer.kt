@@ -774,14 +774,15 @@ object Installer {
         // Each jar on its own: the old all-or-nothing check called
         // download for both when one was missing, and Net.download
         // then refused to replace a corrupt non-empty jar at all.
+        // Triple: label, project id (metadata), file name. The
+        // download URL is derived from the project id below.
         val pieces = listOf(
-            "Geyser" to ("Geyser-Spigot.jar" to
-                "https://download.geysermc.org/v2/projects/geyser/versions/latest/builds/latest/downloads/spigot"),
-            "Floodgate" to ("floodgate-spigot.jar" to
-                "https://download.geysermc.org/v2/projects/floodgate/versions/latest/builds/latest/downloads/spigot")
+            Triple("Geyser", "geyser", "Geyser-Spigot.jar"),
+            Triple("Floodgate", "floodgate", "floodgate-spigot.jar")
         )
-        for ((label, fileAndUrl) in pieces) {
-            val (fileName, url) = fileAndUrl
+        for ((label, project, fileName) in pieces) {
+            val url = "https://download.geysermc.org/v2/projects/" +
+                "$project/versions/latest/builds/latest/downloads/spigot"
             val dest = File(plugins, fileName)
             // Re-enable after toggle-off: restore the parked jar
             // instead of re-downloading (cache promise). Also when
@@ -811,14 +812,57 @@ object Installer {
                     log("[PatatasMC] Restored $label from backup " +
                         "(live jar was corrupt/missing)")
             }
+            // Every-start update check (0.3.12): the weekly mtime
+            // rule left Geyser/Floodgate up to 7 days stale, so a
+            // Bedrock protocol bump (e.g. 26.4.1, which the phone
+            // test saw Geyser ask for) locked new Bedrock clients
+            // out for days -- same bridge problem ViaVersion had.
+            // The v2 metadata is small JSON carrying the spigot
+            // jar's sha256 (verified live 2027-01-01: Geyser
+            // 2.13.0 build 1360, Floodgate 2.2.5 build 143), so
+            // compare hashes and download ONLY when the jar
+            // actually changed; unchanged = no re-download.
+            // Metadata failure (offline) falls back to the old
+            // weekly rule and never blocks boot on a valid jar.
+            var latestSha: String? = null
+            var latestLabel = ""
+            try {
+                val meta = Net.getJson(
+                    "https://download.geysermc.org/v2/projects/" +
+                        "$project/versions/latest/builds/latest")
+                val sha = meta.optJSONObject("downloads")
+                    ?.optJSONObject("spigot")?.optString("sha256")
+                    ?.trim()?.lowercase()
+                if (sha != null &&
+                    sha.matches(Regex("[0-9a-f]{64}"))) {
+                    latestSha = sha
+                    val ver = meta.optString("version")
+                    val build = meta.optInt("build", -1)
+                    if (ver.isNotBlank() && build > 0)
+                        latestLabel = " $ver build $build"
+                }
+            } catch (_: Exception) { /* offline: weekly fallback */ }
             val ageMs = System.currentTimeMillis() - dest.lastModified()
-            if (isValidJar(dest) && ageMs < 7L * 24 * 3600 * 1000) {
+            val upToDate = latestSha != null && isValidJar(dest) &&
+                Net.hash(dest, "SHA-256").equals(latestSha, true)
+            if (upToDate) {
+                log("[PatatasMC] Using cached $label$latestLabel " +
+                    "(up to date, no download)")
+            } else if (isValidJar(dest) && latestSha == null &&
+                ageMs in 0 until 7L * 24 * 3600 * 1000) {
+                // Offline/metadata failed and jar is fresh enough.
+                // Negative age (future mtime, clock corrected back)
+                // is NOT fresh: it would skip refresh until real
+                // time passed mtime+7d, so it falls through to a
+                // refresh attempt; stale jar kept if that fails.
                 log("[PatatasMC] Using cached $label (no download)")
             } else if (isValidJar(dest)) {
-                // Weekly refresh; stale jar kept if download fails.
+                // New build available (or weekly refresh offline);
+                // stale jar kept if download fails.
                 try {
                     val tmp = File(plugins, "$fileName.new")
-                    Net.download(url, tmp, onProgress = log)
+                    Net.download(url, tmp, sha256 = latestSha,
+                        onProgress = log)
                     if (isValidJar(tmp)) {
                         // Keep previous build for rollback if latest
                         // drops this Leaf/MC protocol (audit risk 5).
@@ -839,14 +883,16 @@ object Installer {
                             tmp.copyTo(dest, overwrite = true); tmp.delete()
                         }
                         dest.setLastModified(System.currentTimeMillis())
-                        log("[PatatasMC] Updated $label")
+                        log("[PatatasMC] Updated $label$latestLabel")
                     } else { tmp.delete(); log("[PatatasMC] Using cached $label (update invalid)") }
                 } catch (e: Exception) {
                     log("[PatatasMC] Using cached $label (update check failed: ${e.message})")
                 }
             } else {
-                log("[PatatasMC] Downloading $label (Bedrock support)…")
-                Net.download(url, dest, onProgress = log)
+                log("[PatatasMC] Downloading $label$latestLabel " +
+                    "(Bedrock support)…")
+                Net.download(url, dest, sha256 = latestSha,
+                    onProgress = log)
             }
         }
         // Pre-seed the two settings kids always forget. Geyser keeps unknown keys
