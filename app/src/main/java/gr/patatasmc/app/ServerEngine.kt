@@ -495,13 +495,34 @@ object ServerEngine {
                                 log("[PatatasMC] ViaBackwards needs " +
                                     "ViaVersion; adding it automatically " +
                                     "so older Java clients can join.")
+                            // ViaRewind (1.8/1.9 clients) hard-depends
+                            // on BOTH ViaVersion and ViaBackwards
+                            // (Modrinth required deps, verified live
+                            // 2027-01-01: 5.0.1-SNAPSHOT+425 paper/
+                            // 26.3). Ticking ViaRewind alone would
+                            // load-fail, so auto-add the whole chain;
+                            // deselecting it lets managed cleanup
+                            // remove the auto-added jars again unless
+                            // the bridge or the user still wants them.
+                            // Opt-in only: three protocol translators
+                            // cost RAM/CPU on a phone.
+                            val viaRewind = "viarewind" in config.plugins
+                            if (viaRewind && (!viaBridge &&
+                                    "viaversion" !in config.plugins ||
+                                    "viabackwards" !in config.plugins))
+                                log("[PatatasMC] ViaRewind needs " +
+                                    "ViaVersion + ViaBackwards; adding " +
+                                    "them automatically so 1.8/1.9 Java " +
+                                    "clients can join.")
                             val plugins = (config.plugins -
                                 "simple-voice-chat" - "squaremap" -
                                 "geyser" - "floodgate") +
                                 (if (config.voiceChat) setOf("simple-voice-chat") else emptySet()) +
                                 (if (config.squaremap) setOf("squaremap") else emptySet()) +
-                                (if (viaBridge || viaBackwards)
-                                    setOf("viaversion") else emptySet())
+                                (if (viaBridge || viaBackwards || viaRewind)
+                                    setOf("viaversion") else emptySet()) +
+                                (if (viaRewind)
+                                    setOf("viabackwards") else emptySet())
                             Installer.installPlugins(context, plugins, config.mcVersion, ::log,
                                 cleanupDeselected = config.managePlugins)
                             mainClass = Installer.jarMainClass(jar)

@@ -1156,15 +1156,16 @@ object Installer {
                 // before 26.4.1 protocol support must not be kept
                 // forever by the no-download shortcuts below, or
                 // 26.4.1 Java/Geyser clients stay locked out.
-                // ViaBackwards (older clients -> this server) is
-                // the same kind of protocol bridge: a stale cached
-                // jar silently rejects the older clients it exists
-                // for. Always ask Modrinth for the latest build;
-                // the sha512 check further down still avoids the
-                // download when nothing changed, and the catch
-                // below keeps the cached jar when offline.
+                // ViaBackwards (older clients -> this server) and
+                // ViaRewind (1.8/1.9 clients) are the same kind of
+                // protocol bridge: a stale cached jar silently
+                // rejects the older clients it exists for. Always
+                // ask Modrinth for the latest build; the sha512
+                // check further down still avoids the download
+                // when nothing changed, and the catch below keeps
+                // the cached jar when offline.
                 val alwaysCheckLatest = slug in
-                    setOf("viaversion", "viabackwards")
+                    setOf("viaversion", "viabackwards", "viarewind")
                 // Managed value: fileName|sha512|mcVersion (older: fileName).
                 // Valid cached jar for this version = no API, no download,
                 // and the plugin's own config/data folder is never touched.

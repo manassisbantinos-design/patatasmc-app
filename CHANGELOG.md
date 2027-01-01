@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.14 (2027-01-01, phone-unverified)
+
+- ViaRewind added to curated plugins: ViaBackwards alone does
+  not cover very old (1.8/1.9) Java clients; ViaRewind does,
+  and it hard-depends on BOTH ViaVersion and ViaBackwards, so
+  selecting it auto-adds the whole chain (logged); deselecting
+  it lets managed cleanup remove the auto-added jars again
+  unless the 26.4.1 bridge or the user still wants them. Like
+  ViaVersion/ViaBackwards/Geyser it is a protocol bridge, so
+  it gets the every-start latest check (sha512 avoids
+  re-download when unchanged, cached jar kept offline).
+  Verified live 2027-01-01: Modrinth viarewind
+  5.0.1-SNAPSHOT+425 for paper/26.3, required dependencies
+  viaversion + viabackwards. Not auto-installed: three stacked
+  protocol translators cost RAM/CPU on a phone, so it stays
+  opt-in.
+
 ## 0.3.13 (2027-01-01, phone-unverified)
 
 - ViaBackwards added to curated plugins: ViaVersion alone only

@@ -709,6 +709,7 @@ object ModrinthApi {
 val CURATED_PLUGINS = listOf(
     "viaversion" to "ViaVersion — newer Java versions can join",
     "viabackwards" to "ViaBackwards — older Java versions can join (adds ViaVersion)",
+    "viarewind" to "ViaRewind — very old Java versions (1.8/1.9) can join (adds ViaVersion + ViaBackwards)",
     "luckperms" to "LuckPerms — permissions",
     "essentialsx" to "EssentialsX — homes, kits, economy basics",
     "vault" to "Vault — economy/permission API",
