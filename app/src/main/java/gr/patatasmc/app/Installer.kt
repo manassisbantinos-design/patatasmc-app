@@ -1107,21 +1107,29 @@ object Installer {
         }
     }
 
+    /** Save a verified cache copy + index entry. Returns true
+     *  only when the cached bytes are proven valid afterwards:
+     *  a swallowed copy failure (e.g. ENOSPC) used to still
+     *  write the index, and parkLiveJar then deleted the only
+     *  good live jar, leaving an index pointing at a missing
+     *  or truncated cache file. */
     private fun rememberInCache(
         context: Context, kind: String,
         index: MutableMap<String, List<String>>,
         slug: String, mcVersion: String, loader: String,
         fileName: String, sha512: String?, liveJar: File
-    ) {
-        try {
+    ): Boolean {
+        return try {
             val parts = listOf(slug, mcVersion, loader, fileName,
                 sha512 ?: "")
             val dest = cacheFile(context, kind, parts)
             if (!validCachedJar(dest, sha512) && liveJar.isFile)
                 installFromCache(liveJar, dest)
+            if (!validCachedJar(dest, sha512)) return false
             index["$slug|$mcVersion|$loader"] = parts
             saveCacheIndex(context, kind, index)
-        } catch (_: Exception) {}
+            true
+        } catch (_: Exception) { false }
     }
 
     /**
@@ -1144,7 +1152,8 @@ object Installer {
         index: MutableMap<String, List<String>>,
         slug: String, dir: File,
         managed: MutableMap<String, String>,
-        parts: List<String>?
+        parts: List<String>?,
+        log: (String) -> Unit
     ): Boolean {
         if (parts.isNullOrEmpty() || parts[0].isBlank()) return false
         val live = File(dir, parts[0])
@@ -1158,10 +1167,24 @@ object Installer {
             parts.getOrNull(3)?.takeIf { it.isNotBlank() }
                 ?: "unknown"
         else "-"
-        rememberInCache(context, kind, index, slug, oldMc,
-            oldLoader, parts[0],
+        val saved = rememberInCache(context, kind, index, slug,
+            oldMc, oldLoader, parts[0],
             parts.getOrNull(1)?.takeIf { it.isNotBlank() }, live)
-        live.delete()
+        if (saved) {
+            live.delete()
+        } else {
+            // Cache copy could not be proven (disk full / IO):
+            // never delete the only good bytes, but also never
+            // leave an incompatible .jar where the server loads
+            // it. Rename aside (not auto-restored; log names it
+            // so it can be renamed back by hand).
+            val parked = File(dir, parts[0] + ".parked")
+            if (parked.exists()) parked.delete()
+            if (!live.renameTo(parked)) return false
+            log("[PatatasMC] $slug: cache save failed, kept " +
+                "bytes as ${parked.name} (rename back to " +
+                "${parts[0]} to restore manually)")
+        }
         managed.remove(slug)
         return true
     }
@@ -1268,10 +1291,9 @@ object Installer {
                     // the server load an incompatible jar while
                     // the log only says the plugin failed.
                     if (parkLiveJar(context, "plugin", index, slug,
-                            pluginsDir, managed, cachedParts))
+                            pluginsDir, managed, cachedParts, log))
                         log("[PatatasMC] Plugin $slug: parked " +
-                            "old-version jar (saved copy kept in " +
-                            "cache, restores on switch back)")
+                            "old-version jar")
                     throw e
                 }
                 if (file == null) {
@@ -1290,11 +1312,10 @@ object Installer {
                             "keeping cached ${cachedParts[0]}")
                     } else if (parkLiveJar(context, "plugin",
                             index, slug, pluginsDir, managed,
-                            cachedParts)) {
+                            cachedParts, log)) {
                         log("[PatatasMC] Plugin $slug: no build " +
                             "for Minecraft $mcVersion, parked " +
-                            "old-version jar (saved copy kept in " +
-                            "cache, restores on switch back)")
+                            "old-version jar")
                     } else {
                         log("[PatatasMC] Plugin $slug: no build for Minecraft $mcVersion, skipped")
                     }
@@ -1480,10 +1501,8 @@ object Installer {
                     // continued above, so anything here is stale
                     // or invalid.)
                     if (parkLiveJar(context, "mod", index, slug,
-                            modsDir, managed, cached))
-                        log("[PatatasMC] Mod $slug: parked old " +
-                            "jar (saved copy kept in cache, " +
-                            "restores on switch back)")
+                            modsDir, managed, cached, log))
+                        log("[PatatasMC] Mod $slug: parked old jar")
                     throw e
                 }
                 if (file == null) {
@@ -1492,11 +1511,10 @@ object Installer {
                     // while the log said "skipped". Park it
                     // (cache copy kept, restores on switch back).
                     if (parkLiveJar(context, "mod", index, slug,
-                            modsDir, managed, cached)) {
+                            modsDir, managed, cached, log)) {
                         log("[PatatasMC] Mod $slug: no $loader " +
                             "build for Minecraft $mcVersion, " +
-                            "parked old jar (saved copy kept in " +
-                            "cache, restores on switch back)")
+                            "parked old jar")
                     } else {
                         log("[PatatasMC] Mod $slug: no $loader build for Minecraft $mcVersion, skipped")
                     }

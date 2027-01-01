@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.21 (2027-01-01, phone-unverified)
+
+- Parked-jar data loss: rememberInCache swallowed copy
+  failures (e.g. disk full) yet still wrote the cache index,
+  and parkLiveJar then deleted the live jar unconditionally
+  -- the only good bytes gone, index pointing at a missing
+  or truncated cache file, offline switch-back unrecoverable.
+  rememberInCache now returns true only when the cached jar
+  verifies afterwards and writes no index entry on failure;
+  parkLiveJar deletes the live jar only on a proven cache
+  copy, otherwise renames it to "<name>.parked" (not loaded
+  by the server, bytes kept, log names the file for manual
+  restore). Found by NVIDIA helper audit, verified in code
+  by Muse.
+
 ## 0.3.20 (2027-01-01, phone-unverified)
 
 - World-import duplicate-entry guard bypass: the guard was
