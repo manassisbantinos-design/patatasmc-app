@@ -480,12 +480,28 @@ object ServerEngine {
                                 "${config.mcVersion} + ViaVersion so " +
                                 "${PatatasFork.PENDING_LEAF_MC} Java " +
                                 "clients and Geyser/Bedrock can join.")
+                            // ViaBackwards hard-depends on ViaVersion
+                            // (older clients -> this server; ViaVersion
+                            // alone only lets NEWER clients in). A user
+                            // who ticks ViaBackwards without ViaVersion
+                            // would get a plugin that refuses to load,
+                            // so auto-add its dependency; deselecting
+                            // ViaBackwards later lets managed cleanup
+                            // remove ViaVersion again unless the bridge
+                            // or the user still wants it.
+                            val viaBackwards = "viabackwards" in config.plugins
+                            if (viaBackwards && !viaBridge &&
+                                "viaversion" !in config.plugins)
+                                log("[PatatasMC] ViaBackwards needs " +
+                                    "ViaVersion; adding it automatically " +
+                                    "so older Java clients can join.")
                             val plugins = (config.plugins -
                                 "simple-voice-chat" - "squaremap" -
                                 "geyser" - "floodgate") +
                                 (if (config.voiceChat) setOf("simple-voice-chat") else emptySet()) +
                                 (if (config.squaremap) setOf("squaremap") else emptySet()) +
-                                (if (viaBridge) setOf("viaversion") else emptySet())
+                                (if (viaBridge || viaBackwards)
+                                    setOf("viaversion") else emptySet())
                             Installer.installPlugins(context, plugins, config.mcVersion, ::log,
                                 cleanupDeselected = config.managePlugins)
                             mainClass = Installer.jarMainClass(jar)

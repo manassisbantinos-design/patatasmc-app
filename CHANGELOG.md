@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.13 (2027-01-01, phone-unverified)
+
+- ViaBackwards added to curated plugins: ViaVersion alone only
+  lets NEWER Java clients join an older server (the 26.4.1 ->
+  26.3 bridge); older Java clients joining this server need
+  ViaBackwards, which was missing, so the curated label "other
+  Java versions can join" was only half true. Labels now say
+  newer/older honestly. ViaBackwards hard-depends on ViaVersion,
+  so selecting it auto-adds ViaVersion (logged); deselecting it
+  lets managed cleanup remove ViaVersion again unless the 26.4.1
+  bridge or the user still wants it. Like ViaVersion/Geyser it is
+  a protocol bridge, so it gets the every-start latest check
+  (sha512 avoids re-download when unchanged, cached jar kept
+  offline) instead of being cached forever. Verified live
+  2027-01-01: Modrinth viabackwards 5.13.3-SNAPSHOT+698 for
+  paper/26.3. Not auto-installed: extra protocol translation
+  costs RAM/CPU on a phone, so it stays opt-in.
+
 ## 0.3.12 (2027-01-01, phone-unverified)
 
 - Geyser/Floodgate update check every start, like ViaVersion:

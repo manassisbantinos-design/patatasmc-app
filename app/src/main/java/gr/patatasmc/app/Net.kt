@@ -707,7 +707,8 @@ object ModrinthApi {
 
 /** Curated one-tap plugins (Modrinth slugs). Geyser/Floodgate are handled separately. */
 val CURATED_PLUGINS = listOf(
-    "viaversion" to "ViaVersion — other Java versions can join",
+    "viaversion" to "ViaVersion — newer Java versions can join",
+    "viabackwards" to "ViaBackwards — older Java versions can join (adds ViaVersion)",
     "luckperms" to "LuckPerms — permissions",
     "essentialsx" to "EssentialsX — homes, kits, economy basics",
     "vault" to "Vault — economy/permission API",
