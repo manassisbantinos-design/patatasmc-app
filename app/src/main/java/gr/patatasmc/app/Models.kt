@@ -271,7 +271,19 @@ object Prefs {
             cracked = p.getBoolean("cracked", false),
             whitelist = p.getBoolean("whitelist", false),
             autoRestart = p.getBoolean("autoRestart", true),
-            plugins = p.getStringSet("plugins", emptySet()) ?: emptySet(),
+            // Slug migration (2027-01-01): curated "vault"/"authme"
+            // never existed on Modrinth (404, could never install);
+            // the real projects are vaultunlocked/authmereloaded.
+            // Map old saved selections so the dialog tick and the
+            // installer agree; next save persists the new slugs.
+            plugins = (p.getStringSet("plugins", emptySet())
+                ?: emptySet()).map {
+                when (it) {
+                    "vault" -> "vaultunlocked"
+                    "authme" -> "authmereloaded"
+                    else -> it
+                }
+            }.toSet(),
             mods = p.getStringSet("mods", emptySet()) ?: emptySet(),
             voiceChat = p.getBoolean("voiceChat", false),
             squaremap = p.getBoolean("squaremap", false),

@@ -712,9 +712,15 @@ val CURATED_PLUGINS = listOf(
     "viarewind" to "ViaRewind — very old Java versions (1.8/1.9) can join (adds ViaVersion + ViaBackwards)",
     "luckperms" to "LuckPerms — permissions",
     "essentialsx" to "EssentialsX — homes, kits, economy basics",
-    "vault" to "Vault — economy/permission API",
+    // Slugs verified live on Modrinth 2027-01-01 (paper/26.3):
+    // plain "vault" and "authme" are 404 there, so ticking them
+    // could never install anything. VaultUnlocked is the Vault
+    // API fork on Modrinth (2.21.1); AuthMeReloaded is the
+    // AuthMe project there (6.1.0). Old saved selections are
+    // migrated in Prefs.load (Models.kt).
+    "vaultunlocked" to "VaultUnlocked — economy/permission API (Vault)",
     "griefprevention" to "GriefPrevention — land claims",
-    "authme" to "AuthMe — login passwords (cracked mode)",
+    "authmereloaded" to "AuthMe — login passwords (cracked mode)",
     "skinsrestorer" to "SkinRestorer — skins in offline mode",
     "chunky" to "Chunky — pre-generate chunks (less lag exploring)",
     "coreprotect" to "CoreProtect — block logging / rollback",

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.15 (2027-01-01, phone-unverified)
+
+- Curated Vault/AuthMe could never install: their Modrinth
+  slugs "vault"/"authme" are 404 (live audit 2027-01-01, all
+  12 curated slugs checked for paper/26.3; the other 10
+  resolve). The real Modrinth projects are VaultUnlocked
+  (vaultunlocked 2.21.1, the Vault API fork) and AuthMeReloaded
+  (authmereloaded 6.1.0), so the curated list now uses those
+  slugs/labels. Old saved selections ("vault"/"authme") are
+  migrated on load in Prefs, so an existing tick keeps working
+  and the dialog/installer agree; the next save persists the
+  new slugs. No jar was ever installed under the old slugs
+  (404), so no stale-jar cleanup is needed.
+
 ## 0.3.14 (2027-01-01, phone-unverified)
 
 - ViaRewind added to curated plugins: ViaBackwards alone does
