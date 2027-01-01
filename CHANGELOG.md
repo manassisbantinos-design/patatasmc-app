@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.16 (2027-01-01, phone-unverified)
+
+- No-build plugin/mod no longer silently loads its old jar:
+  when Modrinth has no build for the Minecraft version being
+  started, the log said "skipped" but the previous version's
+  managed jar stayed in plugins//mods/ and the server loaded
+  it anyway. Verified live 2027-01-01: LuckPerms,
+  GriefPrevention, SkinsRestorer and CoreProtect have no
+  build tagged 26.4.1, so switching 26.3 -> 26.4.1 kept
+  loading their 26.3 jars (incompatible-jar crash/error
+  risk, and the log lied). The old jar is now parked: its
+  cache copy is saved first under its own version/loader
+  (switching back restores it with no download), the live
+  jar and managed entry are removed, and the log says so.
+  Same parking when the update check itself fails and the
+  live jar is for another version. A valid cached jar FOR
+  the current version is still kept if its listing was
+  removed/untagged. Legacy managed entries without a
+  recorded version are cached under "unknown" so the bytes
+  survive without poisoning a real version's cache slot.
+
 ## 0.3.15 (2027-01-01, phone-unverified)
 
 - Curated Vault/AuthMe could never install: their Modrinth

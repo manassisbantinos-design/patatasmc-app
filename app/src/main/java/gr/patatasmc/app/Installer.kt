@@ -1124,6 +1124,48 @@ object Installer {
         } catch (_: Exception) {}
     }
 
+    /**
+     * Park a managed live jar that has no build for the version
+     * being started: save its cache copy first (under its OWN
+     * version/loader, so switching back restores it with no
+     * download), then remove the live jar and its managed entry.
+     * Without this the old jar stayed in plugins//mods/ and the
+     * server loaded it anyway while the log said "skipped" —
+     * e.g. LuckPerms/CoreProtect/GriefPrevention/SkinsRestorer
+     * have no Modrinth build tagged 26.4.1 (verified live
+     * 2027-01-01), so switching 26.3 -> 26.4.1 kept loading
+     * their 26.3 jars. Legacy entries without a recorded
+     * version are cached under "unknown" so the bytes survive
+     * without poisoning a real version's cache slot.
+     * Returns true when a live jar was parked.
+     */
+    private fun parkLiveJar(
+        context: Context, kind: String,
+        index: MutableMap<String, List<String>>,
+        slug: String, dir: File,
+        managed: MutableMap<String, String>,
+        parts: List<String>?
+    ): Boolean {
+        if (parts.isNullOrEmpty() || parts[0].isBlank()) return false
+        val live = File(dir, parts[0])
+        if (!live.isFile) {
+            managed.remove(slug)
+            return false
+        }
+        val oldMc = parts.getOrNull(2)?.takeIf { it.isNotBlank() }
+            ?: "unknown"
+        val oldLoader = if (kind == "mod")
+            parts.getOrNull(3)?.takeIf { it.isNotBlank() }
+                ?: "unknown"
+        else "-"
+        rememberInCache(context, kind, index, slug, oldMc,
+            oldLoader, parts[0],
+            parts.getOrNull(1)?.takeIf { it.isNotBlank() }, live)
+        live.delete()
+        managed.remove(slug)
+        return true
+    }
+
     fun installPlugins(
         context: Context,
         slugs: Set<String>,
@@ -1221,10 +1263,41 @@ object Installer {
                             "cached ${cachedParts[0]}")
                         continue
                     }
+                    // Update check failed and the live jar is for
+                    // another version: park it instead of letting
+                    // the server load an incompatible jar while
+                    // the log only says the plugin failed.
+                    if (parkLiveJar(context, "plugin", index, slug,
+                            pluginsDir, managed, cachedParts))
+                        log("[PatatasMC] Plugin $slug: parked " +
+                            "old-version jar (saved copy kept in " +
+                            "cache, restores on switch back)")
                     throw e
                 }
                 if (file == null) {
-                    log("[PatatasMC] Plugin $slug: no build for Minecraft $mcVersion, skipped")
+                    // No build tagged for this version. A valid
+                    // cached jar FOR this version (listing since
+                    // removed/untagged) is kept; an old-version
+                    // jar is parked, never silently loaded.
+                    if (cachedParts != null &&
+                        cachedParts.size >= 3 &&
+                        cachedParts[2] == mcVersion &&
+                        validCachedJar(
+                            File(pluginsDir, cachedParts[0]),
+                            cachedParts[1].takeIf { it.isNotBlank() })) {
+                        log("[PatatasMC] Plugin $slug: no build " +
+                            "listed for Minecraft $mcVersion, " +
+                            "keeping cached ${cachedParts[0]}")
+                    } else if (parkLiveJar(context, "plugin",
+                            index, slug, pluginsDir, managed,
+                            cachedParts)) {
+                        log("[PatatasMC] Plugin $slug: no build " +
+                            "for Minecraft $mcVersion, parked " +
+                            "old-version jar (saved copy kept in " +
+                            "cache, restores on switch back)")
+                    } else {
+                        log("[PatatasMC] Plugin $slug: no build for Minecraft $mcVersion, skipped")
+                    }
                     continue
                 }
                 val dest = File(pluginsDir, file.fileName)
@@ -1398,9 +1471,35 @@ object Installer {
                         continue
                     }
                 }
-                val file = ModrinthMods.latestFile(slug, mcVersion, loader)
+                val file = try {
+                    ModrinthMods.latestFile(slug, mcVersion, loader)
+                } catch (e: Exception) {
+                    // Failed check + old-version/loader jar:
+                    // park it rather than load it silently.
+                    // (A same-version/loader valid jar already
+                    // continued above, so anything here is stale
+                    // or invalid.)
+                    if (parkLiveJar(context, "mod", index, slug,
+                            modsDir, managed, cached))
+                        log("[PatatasMC] Mod $slug: parked old " +
+                            "jar (saved copy kept in cache, " +
+                            "restores on switch back)")
+                    throw e
+                }
                 if (file == null) {
-                    log("[PatatasMC] Mod $slug: no $loader build for Minecraft $mcVersion, skipped")
+                    // Same rule as plugins: an old-version/loader
+                    // jar left in mods/ would be loaded anyway
+                    // while the log said "skipped". Park it
+                    // (cache copy kept, restores on switch back).
+                    if (parkLiveJar(context, "mod", index, slug,
+                            modsDir, managed, cached)) {
+                        log("[PatatasMC] Mod $slug: no $loader " +
+                            "build for Minecraft $mcVersion, " +
+                            "parked old jar (saved copy kept in " +
+                            "cache, restores on switch back)")
+                    } else {
+                        log("[PatatasMC] Mod $slug: no $loader build for Minecraft $mcVersion, skipped")
+                    }
                     continue
                 }
                 val dest = File(modsDir, file.fileName)
