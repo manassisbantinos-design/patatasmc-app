@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.22 (2027-01-01, phone-unverified)
+
+- Folder (SAF tree) world import had none of the zip path's
+  guards: a DocumentFile display name is provider-controlled
+  text, so ".." or "a/b" would write outside staging, and
+  providers that allow same-name siblings (Drive) let a
+  second level.dat/region file silently overwrite the first
+  -- the swapped-file trick the zip duplicate guard stops.
+  copyDir now rejects blank/./../slash names and duplicate
+  sibling names per folder, like extractZip. Found by NVIDIA
+  helper audit, verified in code by Muse.
+
 ## 0.3.21 (2027-01-01, phone-unverified)
 
 - Parked-jar data loss: rememberInCache swallowed copy

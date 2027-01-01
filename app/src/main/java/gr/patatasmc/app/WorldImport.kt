@@ -115,9 +115,24 @@ object WorldImporter {
         fun copyDir(src: DocumentFile, dest: File, depth: Int) {
             if (depth > MAX_DEPTH) throw IllegalStateException("Folder is nested too deep.")
             dest.mkdirs()
+            // Same guards as extractZip, which this path lacked:
+            // a DocumentFile display name is provider-controlled
+            // text, not a safe path segment (".." or "a/b" would
+            // write outside staging), and some providers (Drive)
+            // allow two siblings with the SAME name, so the second
+            // level.dat/region file silently overwrote the first
+            // -- the swapped-file trick the zip guard stops.
+            val seen = HashSet<String>()
             for (child in src.listFiles()) {
                 val name = child.name ?: continue
                 if (skipName(name)) continue
+                if (name.isBlank() || name == "." || name == ".." ||
+                    name.contains('/') || name.contains('\\'))
+                    throw IllegalStateException(
+                        "That folder contains an unsafe name ($name). Import cancelled.")
+                if (!seen.add(name))
+                    throw IllegalStateException(
+                        "That folder contains duplicate $name. Import cancelled.")
                 if (child.isDirectory) {
                     copyDir(child, File(dest, name), depth + 1)
                 } else if (child.isFile) {
