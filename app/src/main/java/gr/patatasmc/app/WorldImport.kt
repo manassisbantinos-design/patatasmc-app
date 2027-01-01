@@ -354,15 +354,32 @@ object WorldImporter {
                 val name = entry.name.replace('\\', '/')
                 val base = name.substringAfterLast('/')
                 if (!skipName(base) && !name.startsWith("__MACOSX/")) {
-                    if (name.count { it == '/' } > MAX_DEPTH)
+                    // Normalise before the duplicate check: keyed on
+                    // the raw name, "world//level.dat",
+                    // "./world/level.dat" and "world/./level.dat"
+                    // all bypassed it and silently overwrote the
+                    // first copy -- the swapped level.dat trick the
+                    // guard exists to stop. ".." segments are never
+                    // legitimate in a world zip; reject them here
+                    // instead of letting canonicalisation resolve
+                    // them into a different duplicate key.
+                    val segments = name.split('/')
+                    if (segments.any { it == ".." })
+                        throw IllegalStateException(
+                            "That zip contains an unsafe path ($name). Import cancelled.")
+                    val normalized = segments
+                        .filter { it.isNotEmpty() && it != "." }
+                        .joinToString("/")
+                    if (normalized.isNotEmpty()) {
+                    if (normalized.count { it == '/' } > MAX_DEPTH)
                         throw IllegalStateException("That zip is nested too deep.")
                     // Duplicate entries would silently overwrite the
                     // first copy (a classic swapped level.dat trick).
-                    if (!entry.isDirectory && !seen.add(name))
+                    if (!entry.isDirectory && !seen.add(normalized))
                         throw IllegalStateException(
-                            "That zip contains duplicate file $name. Import cancelled.")
+                            "That zip contains duplicate file $normalized. Import cancelled.")
                     // Zip-slip guard: nothing may land outside staging.
-                    val out = File(destDir, name)
+                    val out = File(destDir, normalized)
                     val canonical = out.canonicalPath
                     if (canonical != canonicalDest &&
                         !canonical.startsWith(canonicalDest + File.separator)) {
@@ -402,6 +419,7 @@ object WorldImporter {
                                 }
                             }
                         }
+                    }
                     }
                 }
                 zip.closeEntry()

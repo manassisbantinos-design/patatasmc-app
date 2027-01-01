@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.20 (2027-01-01, phone-unverified)
+
+- World-import duplicate-entry guard bypass: the guard was
+  keyed on the raw zip entry name, so "world//level.dat",
+  "./world/level.dat" or "world/./level.dat" did not match
+  an earlier "world/level.dat" and silently overwrote it --
+  the swapped level.dat trick the guard exists to stop.
+  Entry names are now normalised (empty and "." segments
+  dropped) before the duplicate check and extraction, and
+  ".." segments are rejected outright. Found by NVIDIA
+  helper audit p17, verified in code by Muse.
+
 ## 0.3.19 (2027-01-01, phone-unverified)
 
 - YamlGuard false positive: the tab-indentation check ran
