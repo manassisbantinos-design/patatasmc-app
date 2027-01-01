@@ -133,16 +133,21 @@ object YamlGuard {
             val trimmed = raw.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
             val indent = raw.takeWhile { it == ' ' }.length
-            if (raw.getOrNull(indent) == '\t')
-                return Issue(lineNo,
-                    "tab indentation (YAML forbids tabs for indent)")
-
-            // Block scalar (| or >) content is free text.
+            // Block scalar (| or >) content is free text: a tab
+            // after the content indent is content (e.g. a MOTD or
+            // lore line), not YAML indentation. Checking tabs
+            // first flagged such valid configs as corrupt and
+            // repairBrokenConfigs then deleted/regenerated them,
+            // losing the user's settings. Only lines that end
+            // the block scalar (indent <= bs) get the tab check.
             val bs = blockScalarIndent
             if (bs != null) {
                 if (indent > bs) continue
                 blockScalarIndent = null
             }
+            if (raw.getOrNull(indent) == '\t')
+                return Issue(lineNo,
+                    "tab indentation (YAML forbids tabs for indent)")
             // Flow collection continuation lines.
             if (flowDepth > 0) {
                 flowDepth += flowDelta(raw)

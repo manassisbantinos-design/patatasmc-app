@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.19 (2027-01-01, phone-unverified)
+
+- YamlGuard false positive: the tab-indentation check ran
+  before the block-scalar check, so a valid config whose
+  block-scalar content (MOTD/lore/free text under `|` or `>`)
+  contained a tab after its content indent was flagged
+  corrupt, backed up and deleted/regenerated on start --
+  losing the user's settings. Block-scalar content lines
+  now skip the tab check; lines that end the block scalar
+  are still checked. Found by NVIDIA helper audit p10,
+  verified in code by Muse.
+
 ## 0.3.18 (2027-01-01, phone-unverified)
 
 - Fast Noise honesty fix: live Modrinth audit 2027-01-01 of all
