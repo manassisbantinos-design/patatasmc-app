@@ -1895,6 +1895,17 @@ object ServerEngine {
      */
     private fun parsePlayitAddressFromText(text: String): String? {
         if (text.contains("/claim/") || text.contains("api.playit.gg")) return null
+        // This fallback feeds the JAVA slot only, and
+        // recordPlayitAddress persists the first address and then
+        // refuses a different one. A Bedrock (19132) or voice
+        // (24454) tunnel line in the daemon log/stdout would land
+        // in the Java slot, be saved, and block the real Java
+        // address until IPC confirms. The IPC parser is
+        // authoritative and port-aware; this text fallback must
+        // stay conservative and skip non-Java tunnel lines.
+        val lower = text.lowercase()
+        if ("19132" in lower || "24454" in lower ||
+            "bedrock" in lower || "voice" in lower) return null
         val match = Regex(
             "(?i)\\b[a-z0-9][a-z0-9-]*\\.(?:tun\\.ply\\.gg|ply\\.gg|" +
                 "[a-z0-9-]+\\.playit\\.gg|playit\\.(?:gg|pub|game|cafe|quest|city|fan|buzz|ooo)|" +

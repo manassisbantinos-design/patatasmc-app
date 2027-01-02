@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.27 (2027-01-02, phone-unverified)
+
+- Playit text fallback could record a Bedrock (19132) or voice
+  (24454) tunnel address as the Java address: the log/stdout
+  regex fed the Java slot only, the first address found was
+  persisted, and a different (real Java) address was then
+  refused until IPC confirmed -- friends got a dead address.
+  The fallback now skips Bedrock/voice tunnel lines; the
+  port-aware IPC parser stays authoritative. Found by NVIDIA
+  helper audit, verified in code by Muse.
+
 ## 0.3.26 (2027-01-02, phone-unverified)
 
 - Web-dashboard token was generated with Kotlin's default
