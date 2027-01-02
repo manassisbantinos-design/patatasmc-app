@@ -280,8 +280,10 @@ object SaveSlots {
                 }
             }
             require(tmp.length() > 0) { "Save slot zip came out empty" }
-            // Catch truncated/corrupt zip now, not at load time.
-            java.util.zip.ZipFile(tmp).use { require(it.size() > 0) { "Save slot zip has no entries" } }
+            // Catch truncated/corrupt zip now, not at load time:
+            // full CRC read-back, not just central-directory parse
+            // (see BackupManager.verifyZip).
+            BackupManager.verifyZip(tmp, "world/level.dat")
             if (!tmp.renameTo(zipFile)) {
                 tmp.copyTo(zipFile, overwrite = true); tmp.delete()
             }

@@ -316,7 +316,17 @@ object Prefs {
             boostFerriteCore = p.getBoolean("boostFerriteCore", true),
             boostLithium = p.getBoolean("boostLithium", true),
             boostKrypton = p.getBoolean("boostKrypton", true),
-            boostFastNoise = p.getBoolean("boostFastNoise", true)
+            boostFastNoise = p.getBoolean("boostFastNoise", true),
+            // Derived from the saved mode, never stored itself:
+            // Easy must never delete Advanced's managed jars.
+            // The in-memory Easy config already sets this false,
+            // but a service start without that one-shot override
+            // (process death between Play and service start)
+            // fell back to this load() and got the default true,
+            // so cleanupDeselected could delete managed plugin
+            // jars Easy was supposed to protect. Default matches
+            // MainActivity: fresh installs start in Easy.
+            managePlugins = !p.getBoolean("easyMode", true)
         )
     }
 

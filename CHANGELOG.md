@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.25 (2027-01-02, phone-unverified)
+
+- Easy-mode plugin protection was in-memory only: the Easy
+  config sets managePlugins=false so cleanup never deletes
+  Advanced's managed plugin jars, but Prefs.load never read
+  the field, so a service start without the one-shot
+  pendingConfig override (process death between Play and
+  service start) loaded the default true and could delete
+  managed jars Easy was meant to protect. Prefs.load now
+  derives managePlugins from the saved easyMode flag.
+  Found by NVIDIA helper audit, verified in code by Muse.
+
+## 0.3.24 (2027-01-01, phone-unverified)
+
+- Backup/save-slot verification was central-directory only:
+  BackupManager checked world/level.dat exists and SaveSlots
+  checked entry count, neither read entry data -- a zip whose
+  data was torn by storage-full/crash mid-write passed as
+  good and failed only at restore/load time. New
+  BackupManager.verifyZip inflates every entry to EOF (CRC
+  checked by ZipFile), verifies byte counts, and requires a
+  non-empty world/level.dat; both backup and save-slot
+  creation use it before publishing. Found by NVIDIA helper
+  audit, verified in code by Muse.
+
 ## 0.3.23 (2027-01-01, phone-unverified)
 
 - Download disk-fill guard: Net.streamToPart checked the size

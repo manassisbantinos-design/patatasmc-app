@@ -124,11 +124,7 @@ object BackupManager {
             }
             if (entries == 0)
                 throw IllegalStateException("World folder is empty — nothing backed up.")
-            ZipFile(part).use { zip ->
-                if (zip.getEntry("world/level.dat") == null)
-                    throw IllegalStateException(
-                        "Backup verification failed (no world/level.dat).")
-            }
+            verifyZip(part, "world/level.dat")
             if (!part.renameTo(dest)) {
                 part.copyTo(dest, overwrite = false)
                 part.delete()
@@ -140,6 +136,43 @@ object BackupManager {
         log("Backup saved: ${dest.name} (${dest.length() / (1024 * 1024)} MB)")
         pruneAutoBackups(context, log)
         return dest
+    }
+
+    /**
+     * Full read-back verification of a just-written zip: every
+     * entry is inflated to EOF (ZipFile throws on CRC mismatch)
+     * and its byte count checked against the central directory,
+     * and [requiredEntry] must exist non-empty. Opening the zip
+     * and checking an entry exists only parses the central
+     * directory -- a backup whose entry data was torn by a
+     * storage-full/crash mid-write passed that check and was
+     * published as good, failing only at restore time.
+     */
+    fun verifyZip(file: File, requiredEntry: String) {
+        ZipFile(file).use { zip ->
+            val required = zip.getEntry(requiredEntry)
+            if (required == null || required.size == 0L)
+                throw IllegalStateException(
+                    "Backup verification failed (no $requiredEntry).")
+            val entries = zip.entries()
+            val buf = ByteArray(64 * 1024)
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory) continue
+                var read = 0L
+                zip.getInputStream(entry).use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        read += n
+                    }
+                }
+                if (entry.size >= 0 && read != entry.size)
+                    throw IllegalStateException(
+                        "Backup verification failed (${entry.name} " +
+                            "truncated: $read of ${entry.size} bytes).")
+            }
+        }
     }
 
     /**
