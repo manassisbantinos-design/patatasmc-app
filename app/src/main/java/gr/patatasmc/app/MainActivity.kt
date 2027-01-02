@@ -1177,13 +1177,18 @@ class MainActivity : AppCompatActivity() {
     private fun showPluginsDialog() {
         val labels = CURATED_PLUGINS.map { it.second }.toTypedArray()
         val checked = CURATED_PLUGINS.map { it.first in selectedPlugins }.toBooleanArray()
+        // Edit a copy: mutating selectedPlugins live made Cancel
+        // (and Back) a no-op -- the cancelled change stayed in
+        // memory and the next start saved/applied it anyway.
+        val pending = selectedPlugins.toMutableSet()
         AlertDialog.Builder(this)
             .setTitle("Plugins (installed on next start)")
             .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                 val slug = CURATED_PLUGINS[which].first
-                if (isChecked) selectedPlugins += slug else selectedPlugins -= slug
+                if (isChecked) pending += slug else pending -= slug
             }
             .setPositiveButton("Done") { _, _ ->
+                selectedPlugins = pending
                 Prefs.savePlugins(this, selectedPlugins)
                 toast("${selectedPlugins.size} plugin(s) selected")
             }
@@ -1544,13 +1549,16 @@ class MainActivity : AppCompatActivity() {
     private fun showModsDialog() {
         val labels = CURATED_MODS.map { it.second }.toTypedArray()
         val checked = CURATED_MODS.map { it.first in selectedMods }.toBooleanArray()
+        // Edit a copy, same Cancel bug as showPluginsDialog.
+        val pending = selectedMods.toMutableSet()
         AlertDialog.Builder(this)
             .setTitle("Mods (Fabric/NeoForge, installed on next start)")
             .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                 val slug = CURATED_MODS[which].first
-                if (isChecked) selectedMods += slug else selectedMods -= slug
+                if (isChecked) pending += slug else pending -= slug
             }
             .setPositiveButton("Done") { _, _ ->
+                selectedMods = pending
                 Prefs.saveMods(this, selectedMods)
                 toast("${selectedMods.size} mod(s) selected")
             }

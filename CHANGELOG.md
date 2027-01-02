@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.28 (2027-01-02, phone-unverified)
+
+- Plugins/Mods dialogs mutated the live selection on every
+  checkbox tap, so Cancel (or Back) cancelled nothing: the
+  change stayed in memory and the next server start saved and
+  applied it, e.g. a plugin the user unchecked then cancelled
+  was removed anyway. Both dialogs now edit a copy and apply
+  it only on Done. Found by NVIDIA helper audit (helpers 13
+  and 14 independently), verified in code by Muse.
+
 ## 0.3.27 (2027-01-02, phone-unverified)
 
 - Playit text fallback could record a Bedrock (19132) or voice
