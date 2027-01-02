@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import java.io.File
+import java.security.SecureRandom
 import kotlin.math.max
 import kotlin.math.min
 
@@ -458,7 +459,12 @@ object Prefs {
     fun dashboardToken(context: Context): String {
         val p = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
         p.getString("dashboardToken", null)?.takeIf { it.isNotBlank() }?.let { return it }
-        val token = (1..24).map { "abcdefghjkmnpqrstuvwxyz23456789".random() }
+        // SecureRandom, not Kotlin's default Random: this token is
+        // the only thing keeping other Wi-Fi devices out of the
+        // dashboard, and a 48-bit-seed PRNG token is guessable.
+        val alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+        val rng = SecureRandom()
+        val token = (1..24).map { alphabet[rng.nextInt(alphabet.length)] }
             .joinToString("")
         p.edit().putString("dashboardToken", token).apply()
         return token

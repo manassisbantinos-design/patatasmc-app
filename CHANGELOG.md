@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.26 (2027-01-02, phone-unverified)
+
+- Web-dashboard token was generated with Kotlin's default
+  Random (48-bit-seed PRNG): the 24-char token looked strong
+  but was guessable by another device on the Wi-Fi, and it is
+  the only thing keeping them out of the dashboard. Now
+  generated with SecureRandom. Existing tokens keep working.
+  Found by NVIDIA helper audit, verified in code by Muse.
+
 ## 0.3.25 (2027-01-02, phone-unverified)
 
 - Easy-mode plugin protection was in-memory only: the Easy
